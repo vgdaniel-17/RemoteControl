@@ -91,3 +91,7 @@ Without https, someone listening on the same wifi can read what you type. Never 
 ## Under the hood
 
 The server uses only Python's standard library, starting from a plain socket. The page is plain HTML, CSS and JavaScript, with no framework and no build step. See [how it works](docs/how-it-works.md).
+
+## License
+
+[MIT](LICENSE)
