@@ -14,10 +14,14 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote
 
-PASS_FILE = "password.txt"
+import devices
+
+PIN_FILE = "pin.txt"
 MAX_TRIES = 5
 WAIT = 300
-TOKEN_AGE = 2592000
+# limită pentru toate dispozitivele la un loc
+MAX_ALL = 20
+HOUR = 3600
 MAX_CLIENTS = 40
 
 # pagina încarcă doar fișierele ei și nu poate fi pusă în alt site
@@ -32,11 +36,15 @@ MINUTE = 60
 FILES = {
     "/": ("web/index.html", "text/html; charset=utf-8"),
     "/script.js": ("web/script.js", "text/javascript; charset=utf-8"),
+    "/trail.js": ("web/trail.js", "text/javascript; charset=utf-8"),
     "/style.css": ("web/style.css", "text/css; charset=utf-8"),
+    "/login.css": ("web/login.css", "text/css; charset=utf-8"),
+    "/login.js": ("web/login.js", "text/javascript; charset=utf-8"),
+    "/noise.png": ("web/noise.png", "image/png"),
     "/manifest.json": ("web/manifest.json", "application/manifest+json"),
     "/icon.png": ("web/icon.png", "image/png"),
 }
-PUBLIC = ("/style.css", "/manifest.json", "/icon.png")
+PUBLIC = ("/style.css", "/login.css", "/login.js", "/noise.png", "/manifest.json", "/icon.png")
 QUIET = ("/state", "/move", "/scroll")
 
 NAMES = {
@@ -50,9 +58,10 @@ NAMES = {
 # systemd pornește serverul din alt folder
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
-tokens = {}
 slots = threading.Semaphore(MAX_CLIENTS)
 fails = {}
+all_fails = []
+all_end = 0
 lock = threading.Lock()
 
 held = False
@@ -64,23 +73,60 @@ sleep_end = 0
 sleep_lock = threading.Lock()
 
 
-def load_password():
-    if not os.path.exists(PASS_FILE):
-        if not sys.stdin.isatty():
-            sys.exit("Lipsește parola: rulează o dată python3 server.py într-un terminal")
-        new = getpass.getpass("Alege o parolă (minim 8 caractere): ")
-        if len(new) < 8:
-            sys.exit("Parola e prea scurtă")
-        fd = os.open(PASS_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(new)
+def good_pin(text):
+    return re.fullmatch("[0-9]{6}", text) is not None
 
-    os.chmod(PASS_FILE, 0o600)
-    with open(PASS_FILE, encoding="utf-8") as f:
-        text = f.read().strip()
-    if not text:
-        sys.exit("Fișierul cu parola e gol")
-    return text
+
+def too_simple(text):
+    # 111111, 123456, 654321
+    return len(set(text)) == 1 or text in "01234567890" or text in "09876543210"
+
+
+def ask_pin():
+    while True:
+        new = getpass.getpass("Alege un PIN de 6 cifre: ")
+        if not good_pin(new):
+            print("PIN-ul trebuie să aibă exact 6 cifre")
+        elif too_simple(new):
+            print("PIN-ul e prea ușor de ghicit")
+        elif getpass.getpass("Scrie-l încă o dată: ") != new:
+            print("Nu sunt la fel")
+        else:
+            return new
+
+
+def save_pin(new):
+    # fișierul nou e privat de la început și îl înlocuiește pe cel vechi dintr-o dată
+    temp = PIN_FILE + ".new"
+    if os.path.lexists(temp):
+        os.remove(temp)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(new)
+    os.replace(temp, PIN_FILE)
+
+
+def load_pin():
+    text = ""
+    try:
+        os.chmod(PIN_FILE, 0o600)
+        with open(PIN_FILE, encoding="ascii", errors="replace") as f:
+            text = f.read().strip()
+    except OSError:
+        pass
+    if good_pin(text):
+        return text
+
+    if not sys.stdin.isatty():
+        sys.exit("Lipsește PIN-ul sau e greșit: rulează o dată python3 server.py într-un terminal")
+    try:
+        new = ask_pin()
+    except (KeyboardInterrupt, EOFError):
+        sys.exit("\nNu ai ales un PIN")
+    save_pin(new)
+    # un PIN nou deconectează toate dispozitivele
+    devices.clear(db)
+    return new
 
 
 def same(a, b):
@@ -114,12 +160,11 @@ def read_request(c):
     return method, path, headers, body[:size]
 
 
-def logged_in(headers):
+def logged_in(headers, ip):
     for part in headers.get("cookie", "").split(";"):
         name, _, value = part.strip().partition("=")
         if name == "token":
-            now = time.time()
-            return any(same(value, t) and now < end for t, end in list(tokens.items()))
+            return devices.known(db, value, ip)
     return False
 
 
@@ -136,34 +181,57 @@ def notify(text):
         print(text)
 
 
-def login(c, ip, body):
-    given = parse_qs(body.decode()).get("password", [""])[0]
-
+def check_pin(ip, given):
+    # verifică și numără sub același lock, ca încercările paralele să nu treacă de limită
+    global all_end
     with lock:
+        now = time.monotonic()
+        if now < all_end:
+            return "wait all", ""
         count, last = fails.get(ip, (0, 0))
-        if count >= MAX_TRIES and time.monotonic() - last < WAIT:
-            ok = None
-        elif same(given, password):
-            ok = True
+        if count >= MAX_TRIES:
+            if now - last < WAIT:
+                return "wait", ""
+            count = 0
+        if same(given, pin):
             fails.pop(ip, None)
-        else:
-            ok = False
-            if count >= MAX_TRIES:
-                count = 0
-            fails[ip] = (count + 1, time.monotonic())
-            blocked = count + 1 == MAX_TRIES
+            return "ok", f"Login nou de pe {ip}"
 
-    if ok is None:
+        fails[ip] = (count + 1, now)
+        all_fails[:] = [t for t in all_fails if now - t < HOUR] + [now]
+        if len(all_fails) >= MAX_ALL:
+            all_end = now + HOUR
+            all_fails.clear()
+            return "wrong", "Prea multe PIN-uri greșite, loginul e oprit o oră"
+        if count + 1 == MAX_TRIES:
+            return "wrong", f"Prea multe PIN-uri greșite de pe {ip}"
+        return "wrong", ""
+
+
+def device_name(headers):
+    agent = headers.get("user-agent", "")
+    for name in ("iPhone", "iPad", "Android", "Macintosh", "Windows", "Linux"):
+        if name in agent:
+            return name
+    return "Necunoscut"
+
+
+def login(c, ip, headers, body):
+    given = parse_qs(body.decode()).get("pin", [""])[0]
+    result, news = check_pin(ip, given)
+    if news:
+        notify(news)
+
+    if result == "wait all":
+        send_login(c, "429 Too Many Requests", "Too many tries. Wait an hour.")
+    elif result == "wait":
         send_login(c, "429 Too Many Requests", "Too many tries. Wait 5 minutes.")
-    elif not ok:
-        if blocked:
-            notify(f"Prea multe parole greșite de pe {ip}")
-        send_login(c, "401 Unauthorized", "Wrong password.")
+    elif result == "wrong":
+        send_login(c, "401 Unauthorized", "Wrong PIN.")
     else:
         token = secrets.token_urlsafe(32)
-        tokens[token] = time.time() + TOKEN_AGE
-        notify(f"Login nou de pe {ip}")
-        cookie = f"token={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={TOKEN_AGE}"
+        devices.add(db, token, device_name(headers), ip)
+        cookie = f"token={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={devices.MAX_AGE}"
         c.sendall(f"HTTP/1.1 303 See Other\r\nLocation: /\r\nSet-Cookie: {cookie}\r\n\r\n".encode())
 
 
@@ -401,13 +469,13 @@ def handle(c, ip):
 
     if path == "/login":
         if method == "POST":
-            login(c, ip, data)
+            login(c, ip, headers, data)
         else:
             send_login(c, "200 OK")
         return
 
     # fără cookie merg doar fișierele publice
-    if path not in PUBLIC and not logged_in(headers):
+    if path not in PUBLIC and not logged_in(headers, ip):
         if path == "/":
             c.sendall(b"HTTP/1.1 303 See Other\r\nLocation: /login\r\n\r\n")
         else:
@@ -494,7 +562,18 @@ def client(c, ip):
         slots.release()
 
 
-password = load_password()
+db = devices.open_db()
+
+if sys.argv[1:] == ["devices"]:
+    devices.show(db)
+    sys.exit()
+if len(sys.argv) == 3 and sys.argv[1] == "forget" and sys.argv[2].isdecimal():
+    print("Dispozitiv șters" if devices.forget(db, int(sys.argv[2])) else "Nu există")
+    sys.exit()
+if len(sys.argv) > 1:
+    sys.exit("Folosire: python3 server.py [devices | forget NUMĂR]")
+
+pin = load_pin()
 
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

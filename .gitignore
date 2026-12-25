@@ -1,2 +1,5 @@
 password.txt
+pin.txt
+pin.txt.new
+devices.db*
 __pycache__/

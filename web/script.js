@@ -7,11 +7,15 @@ const screens = all("section");
 let screen = "main", offline = false;
 
 function draw() {
-    screens.forEach(s => s.hidden = s.id !== (offline ? "offline" : screen));
+    const name = offline ? "offline" : screen;
+    screens.forEach(s => s.hidden = s.id !== name);
+    // fiecare ecran are doar stelele care nu ating textul
+    app.dataset.screen = name;
 }
 
 function show(name) {
     screen = name;
+    if (name !== "main") text.blur();
     endTouch();
     stopPointer();
     draw();
@@ -21,14 +25,19 @@ function setText(element, value) {
     if (element.textContent !== value) element.textContent = value;
 }
 
+// comenzile merg cu POST, ca browserul să nu le repete singur dacă pică rețeaua
 // orice cerere are o limită de timp; fără login valid, serverul răspunde cu 401
 async function call(url, ms = 4000) {
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), ms);
     try {
-        const res = await fetch(url, { signal: stop.signal, cache: "no-store" });
+        const res = await fetch(url, {
+            method: url === "/state" ? "GET" : "POST",
+            signal: stop.signal,
+            cache: "no-store"
+        });
         if (res.status === 401) location.replace("/login");
-        if (!res.ok) throw new Error(`${url}: ${res.status}`);
+        if (!res.ok) throw new Error(`${url.split("?")[0]}: ${res.status}`);
         return res.status === 204 ? null : await res.json();
     } finally {
         clearTimeout(timer);
@@ -40,10 +49,13 @@ let changed = 0;
 // între /grab și /drop, SUPER e apăsat pe laptop
 let held = false;
 
+// fiecare comandă primește un număr, ca să se știe care a fost dată prima
+let count = 0;
+
 // un rând de comenzi: pleacă una singură odată, în ordine
 function makeLine(onFail, before) {
     const jobs = [];
-    const line = { busy: false, add };
+    const line = { busy: false, now: null, add, has };
 
     function add(url, more = {}) {
         const last = jobs[jobs.length - 1];
@@ -52,10 +64,19 @@ function makeLine(onFail, before) {
             last.dy += more.dy;
         } else if (last && last.volume && more.volume) {
             last.url = url;
+        } else if (last && last.n === count && last.text && more.text && last.size + more.size <= 50) {
+            // literele care așteaptă pleacă împreună
+            last.text += more.text;
+            last.size += more.size;
         } else {
-            jobs.push({ url, ...more });
+            jobs.push({ url, n: ++count, ...more });
         }
         run();
+    }
+
+    // are o comandă de felul cerut, dată înaintea comenzii n?
+    function has(kind, n) {
+        return [line.now, ...jobs].some(job => job && job[kind] && job.n < n);
     }
 
     async function run() {
@@ -63,12 +84,16 @@ function makeLine(onFail, before) {
         line.busy = true;
         while (jobs.length) {
             const job = jobs[0];
-            if (before) await before();
+            if (before) await before(job);
             jobs.shift();
             const isMove = "dx" in job;
             if (isMove && !job.dx && !job.dy && !job.keep) continue;
+            let url = job.url;
+            if (isMove) url += `?dx=${job.dx}&dy=${job.dy}`;
+            if (job.text) url += `?${encodeURIComponent(job.text)}`;
+            line.now = job;
             try {
-                await call(isMove ? `${job.url}?dx=${job.dx}&dy=${job.dy}` : job.url, job.ms);
+                await call(url, job.ms);
                 if (job.url === "/drop") held = jobs.some(j => j.url === "/grab");
                 if (!isMove) changed = Date.now();
             } catch (error) {
@@ -76,6 +101,7 @@ function makeLine(onFail, before) {
                 onFail([job, ...jobs.splice(0)]);
                 poll();
             }
+            line.now = null;
         }
         line.busy = false;
     }
@@ -84,12 +110,19 @@ function makeLine(onFail, before) {
 }
 
 // tastele așteaptă /drop; dacă nu ajunge, serverul lasă singur fereastra după 5 secunde
-async function waitDrop() {
+async function waitDrop(job) {
     for (let i = 0; grabbed || (held && i < 120); i++) await sleep(50);
+    // un click dat înainte poate schimba fereastra în care se scrie
+    while (mouse.has("press", job.n)) await sleep(10);
 }
 
-const mouse = makeLine(() => endTouch());
-const keys = makeLine(giveBack, waitDrop);
+// un click nu trece înaintea literelor deja scrise
+async function waitKeys(job) {
+    while (job.press && keys.has("key", job.n)) await sleep(10);
+}
+
+const mouse = makeLine(() => endTouch(), waitKeys);
+const keys = makeLine(typeFailed, waitDrop);
 const other = makeLine(() => {});
 
 // starea laptopului
@@ -145,19 +178,25 @@ function setOffline(value) {
     if (value) {
         endTouch();
         stopPointer();
-        $("text").blur();
+        text.blur();
     }
     draw();
 }
 
+let activeId = null;
+
 function drawState() {
-    setText($("window"), state.window || "Menu");
-    setText($("target"), state.window ? `Write in ${state.window}` : "Write on your laptop");
+    const active = state.windows.find(w => w.active);
+    const id = active ? active.id : "";
+    if (id !== activeId) {
+        activeId = id;
+        fresh();
+    }
+    setText($("window"), state.window || "Windows");
     app.classList.toggle("playing", state.playing);
     all(".toggle").forEach(b => b.setAttribute("aria-label", state.playing ? "Pause" : "Play"));
-    setText($("mute"), state.muted ? "Unmute" : "Mute");
     setText($("title"), state.title || "Nothing playing");
-    setText($("sleep"), state.sleep ? `Sleeps in ${state.sleep} min` : "Sleep timer off");
+    setText($("sleep-text"), state.sleep ? `Sleeps in ${state.sleep} min` : "Sleep timer off");
 
     // corectează ora de sfârșit doar dacă diferă, ca secundele să nu sară
     if (state.left === null || !state.title) {
@@ -179,12 +218,14 @@ function drawWindows() {
     listed = now;
     $("windows").replaceChildren(...state.windows.map(w => {
         const button = document.createElement("button");
-        button.textContent = w.name;
+        const name = document.createElement("span");
+        name.textContent = w.name;
+        button.append(name);
         button.setAttribute("aria-current", w.active);
         button.addEventListener("click", () => {
             state.windows.forEach(one => one.active = one.id === w.id);
             state.window = w.name;
-            keys.add(`/window?${w.id}`);
+            keys.add(`/window?${w.id}`, { key: true });
             drawState();
             show("main");
             pollSoon();
@@ -202,7 +243,6 @@ function time(sec) {
 // butoane simple
 all("[data-show]").forEach(b => b.addEventListener("click", () => {
     show(b.dataset.show);
-    if (b.dataset.show === "write") $("text").focus();
     // un cronometru oprit o ia de la zero data viitoare
     if (b.dataset.show === "slides" && !runFrom) saved = 0;
     tick();
@@ -232,9 +272,16 @@ $("mute").addEventListener("click", () => {
 
 $("lock").addEventListener("click", () => {
     other.add("/lock");
-    setText($("lock"), "Locking laptop");
-    setTimeout(() => setText($("lock"), "Lock laptop"), 1500);
+    note("Locking laptop");
 });
+
+let noteTimer = 0;
+
+function note(message) {
+    setText($("note"), message);
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => setText($("note"), ""), 2500);
+}
 
 $("sleep").addEventListener("click", () => {
     const steps = [0, 15, 30, 60, 0];
@@ -254,8 +301,9 @@ $("retry").addEventListener("click", () => {
 let volDrag = false, volTimer = 0;
 
 function drawVolume() {
-    all(".fill").forEach(f => f.style.height = `${state.volume}%`);
-    all(".vol").forEach(v => v.classList.toggle("muted", state.muted));
+    all(".fill").forEach(f => f.style.transform = `translateY(${100 - state.volume}%)`);
+    app.classList.toggle("muted", state.muted);
+    $("mute").setAttribute("aria-label", state.muted ? "Unmute" : "Mute");
     all(".vol input").forEach(i => i.value = state.volume);
     setText($("number"), String(state.volume));
 }
@@ -267,7 +315,6 @@ function setVolume(value) {
     state.muted = false;
     other.add(`/volume?${value}`, { volume: true });
     drawVolume();
-    setText($("mute"), "Mute");
     $("number").hidden = false;
     clearTimeout(volTimer);
     volTimer = setTimeout(() => $("number").hidden = true, 900);
@@ -322,7 +369,8 @@ function scroll(dy) {
 function press(url) {
     if (grabbed) return;
     if (held) mouse.add("/drop");
-    mouse.add(url);
+    mouse.add(url, { press: true });
+    fresh();
     pollSoon();
 }
 
@@ -361,17 +409,17 @@ function endTouch() {
     fingers = 0;
     axis = "";
     app.classList.remove("hold", "drag");
-    clearTrail(420);
+    trail.end();
 }
 
 pad.addEventListener("touchstart", e => {
     e.preventDefault();
     const touches = e.targetTouches;
+    trail.move(touches);
     if (fingers === 0) {
         distance = 0;
         sumScroll = 0;
         startTime = Date.now();
-        clearTrail(0);
         clearTimeout(holdTimer);
         holdTimer = setTimeout(() => {
             // textul care încă se scrie nu trebuie să prindă SUPER apăsat
@@ -379,8 +427,8 @@ pad.addEventListener("touchstart", e => {
             ready = true;
             distance = 0;
             const box = pad.getBoundingClientRect();
-            $("ring").setAttribute("cx", x - box.left);
-            $("ring").setAttribute("cy", y - box.top);
+            $("ring").style.left = `${x - box.left}px`;
+            $("ring").style.top = `${y - box.top}px`;
             app.classList.add("hold");
         }, holdTime);
     }
@@ -407,7 +455,7 @@ pad.addEventListener("touchmove", e => {
     const dy = touches[0].clientY - y;
     savePosition(touches[0]);
     distance += Math.abs(dx) + Math.abs(dy);
-    addTrail(touches);
+    trail.move(touches);
 
     if (ready && !grabbed && distance > 6) grab();
 
@@ -427,6 +475,7 @@ pad.addEventListener("touchmove", e => {
 pad.addEventListener("touchend", e => {
     e.preventDefault();
     if (e.targetTouches.length > 0) {
+        trail.move(e.targetTouches);
         savePosition(e.targetTouches[0]);
         return;
     }
@@ -447,124 +496,186 @@ pad.addEventListener("touchend", e => {
 pad.addEventListener("touchcancel", endTouch);
 pad.addEventListener("gesturestart", e => e.preventDefault());
 
-// urma degetelor
-const paths = all("#trail path");
-let lines = new Map();
-let trailTimer = 0;
-
-function tail(p) {
-    if (p.length < 3) return "";
-    const one = [], two = [];
-    p.forEach((point, i) => {
-        const next = p[Math.min(p.length - 1, i + 1)], prev = p[Math.max(0, i - 1)];
-        const dx = next[0] - prev[0], dy = next[1] - prev[1];
-        const d = Math.hypot(dx, dy) || 1;
-        const r = 0.6 + 11.4 * i / (p.length - 1);
-        one.push(`${(point[0] + dy / d * r).toFixed(1)} ${(point[1] - dx / d * r).toFixed(1)}`);
-        two.unshift(`${(point[0] - dy / d * r).toFixed(1)} ${(point[1] + dx / d * r).toFixed(1)}`);
-    });
-    return `M${one.join("L")}A12 12 0 0 1 ${two.join("L")}Z`;
-}
-
-function drawTrail(i, points) {
-    const first = points[0], last = points[points.length - 1];
-    const color = $(`t${i}`);
-    color.setAttribute("x1", first[0]);
-    color.setAttribute("y1", first[1]);
-    color.setAttribute("x2", last[0]);
-    color.setAttribute("y2", last[1]);
-    paths[i].setAttribute("d", tail(points));
-}
-
-function addTrail(touches) {
-    const box = pad.getBoundingClientRect();
-    for (const touch of touches) {
-        if (!lines.has(touch.identifier)) lines.set(touch.identifier, []);
-        const i = Array.from(lines.keys()).indexOf(touch.identifier);
-        if (i >= paths.length) continue;
-        const points = lines.get(touch.identifier);
-        const point = [touch.clientX - box.left, touch.clientY - box.top];
-        const last = points[points.length - 1];
-        if (last && Math.hypot(point[0] - last[0], point[1] - last[1]) < 2) continue;
-        points.push(point);
-        if (points.length > 28) points.shift();
-        drawTrail(i, points);
-    }
-}
-
-function clearTrail(ms) {
-    clearTimeout(trailTimer);
-    const clear = () => {
-        lines = new Map();
-        paths.forEach(p => p.setAttribute("d", ""));
-    };
-    if (ms) trailTimer = setTimeout(clear, ms);
-    else clear();
-}
-
-// urma din design, până la prima atingere
-function firstTrail() {
-    const w = pad.clientWidth / 390, h = pad.clientHeight / 630;
-    const points = [];
-    for (let i = 0; i < 40; i++) {
-        const t = i / 39, u = 1 - t;
-        points.push([
-            w * (u * u * u * 36 + 3 * u * u * t * 150 + 3 * u * t * t * 170 + t * t * t * 292),
-            h * (u * u * u * 470 + 3 * u * u * t * 590 + 3 * u * t * t * 330 + t * t * t * 236)
-        ]);
-    }
-    drawTrail(0, points);
-}
-
-// scris
+// scris: fiecare literă pleacă imediat spre laptop
 const text = $("text");
-const send = $("send");
+const keyboard = $("keyboard");
+// un caracter invizibil în câmp, ca ștergerea să meargă și când nu e nimic scris
+const mark = "\u200B";
+let old = [], frozen = 0, composing = false, closedAt = 0;
 
-function drawSend() {
-    setText(send, text.value ? "Send" : "Enter");
+function setField(chars) {
+    text.value = mark + chars.join("");
+    if (document.activeElement === text) text.setSelectionRange(text.value.length, text.value.length);
 }
 
-// ce nu a ajuns la laptop se întoarce în câmp
-function giveBack(jobs) {
-    const lost = jobs.map(job => job.text || "").join("");
-    if (lost.trim()) text.value = lost + text.value;
-    drawSend();
-}
-
-function sendEnter() {
-    keys.add("/enter", { text: "\n" });
-}
-
-send.addEventListener("click", () => {
-    if (!text.value) return sendEnter();
-    const chars = Array.from(text.value);
-    text.value = "";
-    drawSend();
-    for (let i = 0; i < chars.length; i += 50) {
-        const part = chars.slice(i, i + 50).join("");
-        keys.add(`/type?${encodeURIComponent(part)}`, { text: part, ms: 10000 });
+// uită textul scris; în timpul unei compuneri câmpul nu se atinge, doar se îngheață
+function fresh() {
+    hideLetters();
+    if (composing) {
+        frozen = old.length;
+        return;
     }
-});
+    frozen = 0;
+    from = 0;
+    old = [];
+    setField(old);
+}
 
-// butonul nu închide tastatura telefonului
-send.addEventListener("mousedown", e => e.preventDefault());
-text.addEventListener("input", drawSend);
+// trimite diferența dintre ce era în câmp și ce este acum
+function readField() {
+    const hasMark = text.value.startsWith(mark);
+    const now = Array.from(text.value.replaceAll(mark, ""));
+    let same = 0;
+    while (same < old.length && same < now.length && old[same] === now[same]) same++;
+    same = Math.max(same, frozen);
+    let gone = Math.max(0, old.length - same);
+    if (!old.length && !now.length && !hasMark) gone = 1;
+    old = now;
+    frozen = Math.min(frozen, now.length);
+
+    for (; gone > 0; gone -= 200) keys.add(`/backspace?${Math.min(gone, 200)}`, { key: true });
+    const lines = now.slice(same).join("").split("\n");
+    lines.forEach((part, i) => {
+        if (i) keys.add("/enter", { key: true });
+        sendText(Array.from(part));
+    });
+
+    if (lines.length > 1) return fresh();
+    if (!hasMark && !composing) setField(now);
+    drawLetters();
+}
+
+function sendText(chars) {
+    for (let i = 0; i < chars.length; i += 50) {
+        const part = chars.slice(i, i + 50);
+        keys.add("/type", { key: true, text: part.join(""), size: part.length, ms: 10000 });
+    }
+}
+
+// nu se trimite din nou, altfel textul ar putea apărea de două ori
+function typeFailed(jobs) {
+    if (jobs.some(job => job.text || job.url !== "/window")) note("Some typing may be missing");
+    fresh();
+}
+
+text.addEventListener("input", readField);
+text.addEventListener("compositionstart", () => composing = true);
+text.addEventListener("compositionend", () => {
+    composing = false;
+    readField();
+    if (frozen) fresh();
+});
 
 text.addEventListener("keydown", e => {
-    if (text.value || e.isComposing) return;
-    if (e.key === "Backspace") keys.add("/backspace?1");
+    // 229 = tasta ține de o compunere
+    if (e.isComposing || composing || e.keyCode === 229) return;
     if (e.key === "Enter") {
         e.preventDefault();
-        sendEnter();
+        keys.add("/enter", { key: true });
+        fresh();
     }
+    if (e.key === "Backspace" && text.selectionEnd === 0) setField(old);
 });
+
+keyboard.addEventListener("click", () => {
+    if (document.activeElement === text) return text.blur();
+    // atingerea asta tocmai a închis tastatura
+    if (Date.now() - closedAt < 400) return;
+    fresh();
+    text.focus({ preventScroll: true });
+});
+
+// butoanele nu închid tastatura telefonului
+document.querySelector(".low").addEventListener("mousedown", e => e.preventDefault());
+
+function setTyping(on) {
+    app.classList.toggle("typing", on);
+    keyboard.setAttribute("aria-label", on ? "Close keyboard" : "Open keyboard");
+    fit();
+}
+
+text.addEventListener("focus", () => setTyping(true));
+text.addEventListener("blur", () => {
+    closedAt = Date.now();
+    composing = false;
+    fresh();
+    setTyping(false);
+});
+
+// literele mari de deasupra tastaturii
+const line = $("line");
+const parts = window.Intl && Intl.Segmenter ? new Intl.Segmenter() : null;
+let drawn = [], from = 0, letterTimer = 0;
+
+// un emoji poate avea mai multe caractere, dar e o singură literă
+function split(value) {
+    return parts ? Array.from(parts.segment(value), p => p.segment) : Array.from(value);
+}
+
+function addLetter(char, pop) {
+    const span = document.createElement("span");
+    span.textContent = char;
+    if (pop) span.className = "new";
+    line.append(span);
+    drawn.push({ char, span });
+}
+
+function dropLetter(span) {
+    span.style.left = `${span.offsetLeft}px`;
+    span.className = "gone";
+    setTimeout(() => span.remove(), 150);
+}
+
+function drawLetters() {
+    clearTimeout(letterTimer);
+    if (line.classList.contains("old")) clearLetters();
+    from = Math.min(from, old.length);
+
+    let chars = split(old.slice(from).join(""));
+    const jump = chars.length > 90;
+    if (jump) {
+        // rămân doar ultimele litere
+        from = old.length - 50;
+        chars = split(old.slice(from).join(""));
+        clearLetters();
+    }
+    let same = 0;
+    while (same < drawn.length && same < chars.length && drawn[same].char === chars[same]) same++;
+    drawn.splice(same).reverse().forEach(d => dropLetter(d.span));
+    chars.slice(same).forEach(char => addLetter(char, !jump));
+
+    // rândul plin se mută la stânga
+    const last = drawn.length ? drawn[drawn.length - 1].span : null;
+    const extra = last ? last.offsetLeft + last.offsetWidth - $("letters").clientWidth + 56 : 0;
+    line.classList.toggle("jump", jump);
+    line.style.transform = extra > 0 ? `translateX(${-extra}px)` : "";
+    $("letters").classList.toggle("full", extra > 0);
+    letterTimer = setTimeout(hideLetters, 2500);
+}
+
+// literele vechi se sting, iar următoarele încep un rând nou
+function hideLetters() {
+    clearTimeout(letterTimer);
+    from = old.length;
+    line.classList.add("old");
+    letterTimer = setTimeout(clearLetters, 400);
+}
+
+function clearLetters() {
+    drawn = [];
+    line.replaceChildren();
+    line.classList.remove("old");
+    line.style.transform = "";
+    $("letters").classList.remove("full");
+}
 
 // ecranul se micșorează cât să încapă deasupra tastaturii
 const view = window.visualViewport;
 
 function fit() {
+    if (!view) return;
     const open = document.activeElement === text && view.height < document.documentElement.clientHeight - 100;
-    app.classList.toggle("typing", open);
+    app.classList.toggle("short", open);
     app.style.height = open ? `${view.height}px` : "";
     app.style.top = open ? `${view.offsetTop}px` : "";
 }
@@ -572,7 +683,6 @@ function fit() {
 if (view) {
     view.addEventListener("resize", fit);
     view.addEventListener("scroll", fit);
-    text.addEventListener("blur", () => setTimeout(fit, 50));
 }
 
 // prezentare: cronometru
@@ -661,7 +771,7 @@ function leave() {
     if (held) fetch("/drop", { keepalive: true }).catch(() => {});
     endTouch();
     volDrag = false;
-    sessionStorage.setItem("text", text.value);
+    text.blur();
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -674,10 +784,8 @@ window.addEventListener("pagehide", leave);
 // Safari arată :active doar dacă pagina ascultă atingerile
 document.addEventListener("touchstart", () => {}, { passive: true });
 
-text.value = sessionStorage.getItem("text") || "";
-drawSend();
+fresh();
 draw();
-firstTrail();
 tick();
 setInterval(tick, 500);
 poll();

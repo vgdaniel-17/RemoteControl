@@ -1,0 +1,255 @@
+:root {
+    --bg: #2B2F42;
+    --surface: #434E60;
+    --text: #8B9A9F;
+    --accent: #BC9876;
+    --ink: #202332;
+    --key: min(88px, 13.4vh);
+    --gap: min(16px, 2.2vh);
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+}
+
+html {
+    height: 100%;
+    background: var(--bg);
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    height: 100%;
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    touch-action: pan-y;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* textura mata */
+body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background: url(/noise.png) 0 0 / 96px;
+    opacity: 0.045;
+    pointer-events: none;
+}
+
+main {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100%;
+    padding: env(safe-area-inset-top) max(20px, env(safe-area-inset-right))
+        calc(min(36px, 3.5vh) + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+
+.top {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    max-width: 400px;
+    padding-top: 16px;
+}
+
+.sky {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    fill: var(--accent);
+}
+
+h1 {
+    font-size: 20px;
+    font-weight: 500;
+    line-height: 1.3;
+}
+
+#places {
+    display: flex;
+    width: 100%;
+    max-width: 330px;
+    margin-top: min(20px, 2vh);
+}
+
+#places span {
+    position: relative;
+    flex: 1;
+    height: 76px;
+}
+
+/* un singur gradient, intins peste toate cele sase locuri */
+#places b,
+#places i {
+    position: absolute;
+    background: linear-gradient(90deg, #74818D, var(--accent) 85%) var(--part, 0%) 0 / 600% 100%;
+}
+
+#places span:nth-child(2) { --part: 20%; }
+#places span:nth-child(3) { --part: 40%; }
+#places span:nth-child(4) { --part: 60%; }
+#places span:nth-child(5) { --part: 80%; }
+#places span:nth-child(6) { --part: 100%; }
+
+#places b {
+    inset: 0;
+    font-size: 64px;
+    font-weight: 700;
+    line-height: 76px;
+    text-align: center;
+    color: transparent;
+    -webkit-background-clip: text;
+    background-clip: text;
+}
+
+#places i {
+    top: 50%;
+    left: 50%;
+    width: 28px;
+    height: 28px;
+    margin: -14px;
+    clip-path: path("M14 0Q18.5 9.5 28 14Q18.5 18.5 14 28Q9.5 18.5 0 14Q9.5 9.5 14 0z");
+    transform: scale(0.4);
+    transition: transform 0.2s ease-out;
+}
+
+/* loc gol: stea mica, stinsa */
+#places span:not(.done) i {
+    background: #66738A;
+}
+
+#places .done i {
+    transform: none;
+}
+
+#places .shown i {
+    transform: scale(0);
+    transition: none;
+}
+
+#places.shake {
+    animation: shake 0.45s ease-in-out;
+}
+
+#places.sending {
+    animation: wait 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes shake {
+    20% { transform: translateX(-8px); }
+    40% { transform: translateX(7px); }
+    60% { transform: translateX(-5px); }
+    80% { transform: translateX(3px); }
+}
+
+@keyframes wait {
+    to { opacity: 0.5; }
+}
+
+#message {
+    min-height: 22px;
+    margin-top: 4px;
+    font-size: 16px;
+    line-height: 22px;
+    text-align: center;
+    color: var(--accent);
+}
+
+/* doar pentru cititorul de ecran */
+#progress {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+#keypad {
+    display: grid;
+    grid-template-columns: repeat(3, var(--key));
+    grid-auto-rows: var(--key);
+    gap: var(--gap);
+}
+
+button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 27%;
+    background: #394255;
+    color: #A3B0B4;
+    font: inherit;
+    font-size: 34px;
+    font-weight: 500;
+    touch-action: none;
+    transition: background-color 0.25s, color 0.25s;
+}
+
+.zero {
+    grid-column: 2;
+}
+
+#delete {
+    background: none;
+}
+
+button.down,
+#delete.down {
+    background: var(--accent);
+    color: var(--ink);
+    transition: none;
+}
+
+button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+
+button svg {
+    width: 32px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+/* telefon culcat */
+@media (orientation: landscape) and (max-height: 500px) {
+    :root {
+        --key: min(80px, 20vh);
+    }
+
+    main {
+        flex-direction: row;
+        justify-content: center;
+        gap: 32px;
+        padding-top: calc(12px + env(safe-area-inset-top));
+    }
+
+    .top {
+        align-self: stretch;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #places,
+    #places i,
+    button {
+        animation: none !important;
+        transition: none !important;
+    }
+}

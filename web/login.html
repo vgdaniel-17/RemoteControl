@@ -8,19 +8,54 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Remote">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="theme-color" content="#202332">
+    <meta name="theme-color" content="#2B2F42">
     <link rel="manifest" href="/manifest.json">
     <link rel="apple-touch-icon" href="/icon.png">
     <link rel="icon" href="/icon.png">
-    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/login.css">
+    <script src="/login.js" defer></script>
 </head>
 <body>
-    <main id="app">
-        <form id="login" class="top" method="post" action="/login">
-            <h1><label for="password">Password for your laptop</label></h1>
-            <input id="password" type="password" name="password" autocomplete="current-password" required autofocus>
-            <p role="alert">{message}</p>
-            <button class="main-button">Connect</button>
+    <main>
+        <div class="top">
+            <svg class="sky" aria-hidden="true">
+                <symbol id="star" viewBox="0 0 24 24"><path d="M12 0Q15.8 8.2 24 12Q15.8 15.8 12 24Q8.2 15.8 0 12Q8.2 8.2 12 0z"/></symbol>
+                <use href="#star" x="9%" y="24%" width="13" height="13"/>
+                <use href="#star" x="27%" y="7%" width="9" height="9"/>
+                <use href="#star" x="75%" y="10%" width="15" height="15"/>
+                <use href="#star" x="91%" y="31%" width="9" height="9"/>
+                <use href="#star" x="5%" y="84%" width="9" height="9"/>
+                <use href="#star" x="86%" y="88%" width="12" height="12"/>
+            </svg>
+            <h1>Enter PIN</h1>
+            <div id="places" aria-hidden="true">
+                <span><b></b><i></i></span>
+                <span><b></b><i></i></span>
+                <span><b></b><i></i></span>
+                <span><b></b><i></i></span>
+                <span><b></b><i></i></span>
+                <span><b></b><i></i></span>
+            </div>
+            <p id="message" role="alert">{message}</p>
+            <p id="progress" role="status"></p>
+        </div>
+        <div id="keypad" role="group" aria-label="Number keypad">
+            <button type="button">1</button>
+            <button type="button">2</button>
+            <button type="button">3</button>
+            <button type="button">4</button>
+            <button type="button">5</button>
+            <button type="button">6</button>
+            <button type="button">7</button>
+            <button type="button">8</button>
+            <button type="button">9</button>
+            <button type="button" class="zero">0</button>
+            <button type="button" id="delete" aria-label="Delete last digit">
+                <svg viewBox="0 0 32 24" aria-hidden="true"><path d="M10 2h18a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H10L2 12zM15.5 8.5l7 7M22.5 8.5l-7 7"/></svg>
+            </button>
+        </div>
+        <form id="login" method="post" action="/login">
+            <input id="pin" type="hidden" name="pin">
         </form>
     </main>
 </body>

@@ -2,7 +2,7 @@
 
 Control an Arch + Hyprland laptop from the phone, in the browser, over wifi. The phone becomes a touchpad, a keyboard, a media and volume remote and a slide clicker. It can also switch windows, lock the screen and put the laptop to sleep after a timer.
 
-The server is one Python file that uses only the standard library. The page is plain HTML, CSS and JavaScript.
+The server is written in Python and uses only the standard library. The page is plain HTML, CSS and JavaScript.
 
 ## Requirements
 
@@ -39,13 +39,13 @@ sudo pacman -S --needed python ydotool wtype playerctl wireplumber hyprland hypr
    systemctl --user enable --now ydotool.service
    ```
 
-4. Run the server once in a terminal and choose a password of at least 8 characters:
+4. Run the server once in a terminal and choose a 6-digit PIN:
 
    ```
    python3 server.py
    ```
 
-   The password is saved in `password.txt`, which only your user can read and git ignores. Try the page on the phone, then stop the server with Ctrl+C.
+   It asks for the PIN twice and refuses very simple ones, such as 111111 or 123456. The PIN is saved in `pin.txt`, which only your user can read and git ignores. Try the page on the phone, then stop the server with Ctrl+C.
 
 5. Start it automatically with the desktop:
 
@@ -71,7 +71,7 @@ Do not run the server with sudo.
 
 1. Connect the phone to the same wifi as the laptop.
 2. Find the laptop's address with `ip -brief -4 addr`, on the wifi line (usually `wlan0` or `wlp...`).
-3. Open `http://LAPTOP_IP:1234` and log in.
+3. Open `http://LAPTOP_IP:1234` and log in with the PIN.
 
 If the page does not load and you have a firewall, allow TCP port 1234 from your local network. Some guest networks block devices from reaching each other. The router may give the laptop a new address later; reserving one in the router's settings avoids that.
 
@@ -92,11 +92,29 @@ In Safari, tap Share, then Add to Home Screen. The page then opens full screen, 
 | Three fingers left or right | Change workspace |
 | Hold, then drag | Move the window under the cursor |
 
+## Keyboard
+
+Tap the keyboard button to open the phone's keyboard. There is no separate screen for writing: every letter goes to the laptop as you type it, into the window that has focus there.
+
 ## How it works
 
 `server.py` listens on port 1234 with a plain socket and handles each connection in its own thread. It reads the HTTP request, checks the login, and either sends a file or runs a command.
 
-The password is sent once, with POST. The server answers with a random token in an `HttpOnly`, `SameSite=Strict` cookie, and every command needs that cookie. After 5 wrong passwords, that device has to wait 5 minutes. The laptop shows a notification for every new login and for repeated wrong passwords. Only private network addresses are accepted.
+The PIN is sent once, with POST. The server answers with a random token in an `HttpOnly`, `SameSite=Strict` cookie, and every command needs that cookie. Only private network addresses are accepted.
+
+Wrong PINs are limited in two ways:
+
+- After 5 wrong tries, that device has to wait 5 minutes.
+- After 20 wrong tries within an hour, from all devices together, nobody can log in for the next hour, not even with the right PIN. Devices that are already logged in keep working.
+
+The laptop shows a notification for every new login and when one of these limits is reached. Restarting the server clears the limits.
+
+The phone stays logged in, also after a restart. Known devices are kept in `devices.db` (SQLite), with only a hash of each token. A device is forgotten after a year, or after 90 days without use. Choosing a new PIN logs all of them out. To see them, or to remove one by its number:
+
+```
+python3 server.py devices
+python3 server.py forget 1
+```
 
 | Action | Tool |
 | --- | --- |
@@ -111,27 +129,32 @@ The password is sent once, with POST. The server answers with a random token in 
 ## Files
 
 - `server.py`: the server
-- `web/`: the page (`index.html`, `login.html`, `style.css`, `script.js`)
+- `web/`: the page (`index.html`, `style.css`, `script.js`), the login (`login.html`, `login.css`, `login.js`), the trail that follows your finger (`trail.js`) and the matte texture (`noise.png`)
 - `web/manifest.json`, `web/icon.png`: name and icon for the Home Screen
 - `remote.service`: the systemd user service
-- `password.txt`: created on the first run, never commit it
+- `devices.py`: the list of logged in devices, saved in `devices.db`
+- `pin.txt`: created on the first run, never commit it
 
-## Change the password
+## Change the PIN
 
 Delete the file and start the server from a terminal, so it can ask for a new one:
 
 ```
 systemctl --user stop remote.service
-rm password.txt
+rm pin.txt
 python3 server.py
 ```
 
 Then press Ctrl+C and run `systemctl --user start remote.service`.
 
+Older versions used a password from `password.txt`. That file is no longer read, so you can delete it.
+
 ## Limitations
 
-- It uses plain HTTP. Someone intercepting the wifi traffic can read the password, the cookie and everything you type. Use it only on a network you trust, never open the port to the internet, and never type real passwords with it. Choose a password you do not use anywhere else.
-- Login tokens are kept in memory. When the server restarts, you log in again and a running sleep timer is cancelled.
+- It uses plain HTTP. Someone intercepting the wifi traffic can read the PIN, the cookie and everything you type. Use it only on a network you trust, never open the port to the internet, and never type real passwords with it. Choose a PIN you do not use anywhere else.
+- A 6-digit PIN is weaker than a long password: there are only a million of them. It relies on the limits above, which allow at most 20 wrong tries in an hour. Someone on the same wifi can also use up those tries on purpose and keep you from logging in for a while.
+- When the server restarts, a running sleep timer is cancelled.
+- Anyone holding the unlocked phone can use the remote, because it stays logged in.
 - The phone can lock the laptop but not unlock it.
 - The phone cannot wake the laptop from sleep.
 - It is made for Hyprland with a Lua config. Window and workspace control will not work on other desktops.
