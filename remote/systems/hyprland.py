@@ -1,4 +1,6 @@
-import re
+import json
+import os
+import socket
 
 from remote.tools import output_json, run
 
@@ -11,20 +13,43 @@ NAMES = {
 }
 
 
+def ask_socket(name):
+    # the socket that hyprctl uses, without starting a program
+    env = os.environ
+    path = f"{env['XDG_RUNTIME_DIR']}/hypr/{env['HYPRLAND_INSTANCE_SIGNATURE']}/.socket.sock"
+    data = b""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(1)
+        s.connect(path)
+        s.sendall(f"j/{name}".encode())
+        while part := s.recv(8192):
+            data += part
+    return json.loads(data)
+
+
+def ask(name):
+    try:
+        return ask_socket(name)
+    except TimeoutError:
+        # Hyprland is stuck, hyprctl would wait too
+        return None
+    except (KeyError, OSError, ValueError):
+        return output_json("hyprctl", name, "-j")
+
+
 def focus(target):
     # Hyprland takes the command as Lua text
     run("hyprctl", "dispatch", f"hl.dsp.focus({{ {target} }})")
 
 
 def focus_window(address):
-    if re.fullmatch("0x[0-9a-fA-F]{1,16}", address):
-        focus(f'window = "address:{address}"')
+    focus(f'window = "address:{address}"')
 
 
 def swipe_workspace(way):
     # like the 3-finger gesture in Hyprland: stays on the current monitor
-    now = output_json("hyprctl", "activeworkspace", "-j")
-    spaces = output_json("hyprctl", "workspaces", "-j")
+    now = ask("activeworkspace")
+    spaces = ask("workspaces")
     if not now or not spaces:
         return
     # special ones have no positive id
@@ -69,8 +94,8 @@ def number_names(clients):
 
 
 def get_windows():
-    active = output_json("hyprctl", "activewindow", "-j") or {}
-    clients = output_json("hyprctl", "clients", "-j") or []
+    active = ask("activewindow") or {}
+    clients = ask("clients") or []
 
     # special workspaces have no id
     clients = [w for w in clients if w["workspace"].get("id", 0) > 0]

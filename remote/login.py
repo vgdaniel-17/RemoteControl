@@ -3,14 +3,14 @@ import hmac
 import os
 import re
 import secrets
-import subprocess
 import sys
 import threading
 import time
 from urllib.parse import parse_qs
 
-from remote import devices
-from remote.connection import SAFE, send_status
+from remote import devices, https
+from remote.connection import send_html, send_status
+from remote.systems import system
 
 PIN_FILE = "pin.txt"
 MAX_TRIES = 5
@@ -95,15 +95,14 @@ def logged_in(headers, ip):
 
 
 def send_page(c, status, message=""):
-    with open("web/login.html", encoding="utf-8") as f:
-        body = f.read().replace("{message}", message)
-    c.sendall(f"HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n{SAFE}\r\n{body}".encode())
+    send_html(c, "web/login.html", status, message=message)
 
 
 def notify(text):
     try:
-        subprocess.run(["notify-send", "Remote", text], timeout=2)
-    except (OSError, subprocess.TimeoutExpired):
+        system.notify(text)
+    except Exception:
+        # a login must not fail because of a notification
         print(text)
 
 
@@ -162,6 +161,8 @@ def let_in(c, ip, headers):
     token = secrets.token_urlsafe(32)
     devices.add(token, device_name(headers), ip)
     cookie = f"token={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={devices.MAX_AGE}"
+    if https.is_secure(c):
+        cookie += "; Secure"
     send_status(c, "303 See Other", "Location: /", f"Set-Cookie: {cookie}")
 
 

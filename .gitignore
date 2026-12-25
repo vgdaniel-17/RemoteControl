@@ -2,3 +2,4 @@ pin.txt
 pin.txt.new
 devices.db*
 __pycache__/
+certs/

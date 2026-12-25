@@ -2,18 +2,14 @@ import math
 import threading
 import time
 
-from remote.tools import output, run, start_timer
+from remote.systems import system
+from remote.tools import start_timer
 
 MINUTE = 60
 
 sleep_timer = None
 sleep_end = 0
 lock = threading.Lock()
-
-
-def lock_screen():
-    # hypridle starts the locker, same as SUPER+L
-    run("loginctl", "lock-session")
 
 
 def set_sleep(query):
@@ -39,8 +35,8 @@ def go_sleep():
             return
         sleep_timer = None
         sleep_end = 0
-    output("playerctl", "pause")
-    run("systemctl", "suspend")
+    system.player("pause")
+    system.suspend()
 
 
 def minutes_left():

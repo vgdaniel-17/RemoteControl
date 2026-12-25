@@ -10,8 +10,12 @@ FILES = {
     "/script.js": ("web/script.js", "text/javascript; charset=utf-8"),
     "/trail.js": ("web/trail.js", "text/javascript; charset=utf-8"),
     "/style.css": ("web/style.css", "text/css; charset=utf-8"),
+    "/stars.js": ("web/stars.js", "text/javascript; charset=utf-8"),
+    "/stars.css": ("web/stars.css", "text/css; charset=utf-8"),
     "/login.css": ("web/login.css", "text/css; charset=utf-8"),
     "/login.js": ("web/login.js", "text/javascript; charset=utf-8"),
+    "/setup.css": ("web/setup.css", "text/css; charset=utf-8"),
+    "/ca.cer": ("certs/ca.cer", "application/x-x509-ca-cert"),
     "/noise.png": ("web/noise.png", "image/png"),
     "/manifest.json": ("web/manifest.json", "application/manifest+json"),
     "/icon.png": ("web/icon.png", "image/png"),
@@ -58,14 +62,24 @@ def read_request(c):
 
 def send_status(c, status, *headers):
     lines = [f"HTTP/1.1 {status}", *headers]
+    if not status.startswith("204"):
+        lines.append("Content-Length: 0")
     c.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
 
 
-def send_body(c, ctype, body):
-    head = f"HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\n{SAFE}"
+def send_body(c, ctype, body, status="200 OK"):
+    head = f"HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\n{SAFE}"
     if ctype == "application/json":
         head += "Cache-Control: no-store\r\n"
     c.sendall(head.encode() + b"\r\n" + body)
+
+
+def send_html(c, name, status="200 OK", **words):
+    with open(name, encoding="utf-8") as f:
+        text = f.read()
+    for word, value in words.items():
+        text = text.replace("{" + word + "}", value)
+    send_body(c, "text/html; charset=utf-8", text.encode(), status)
 
 
 def send_file(c, path):

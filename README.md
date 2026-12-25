@@ -1,8 +1,19 @@
 # Remote
 
-Control an Arch + Hyprland laptop from the phone, in the browser, over wifi. The phone becomes a touchpad, a keyboard, a media and volume remote and a slide clicker. It can also switch windows, lock the screen and put the laptop to sleep after a timer.
+Control a laptop from the phone, in the browser, over wifi. The phone becomes a touchpad, a keyboard, a media and volume remote and a slide clicker. It can also switch windows, lock the screen and put the laptop to sleep after a timer.
 
 The server is written in Python and uses only the standard library. The page is plain HTML, CSS and JavaScript.
+
+## Systems
+
+| System | State |
+| --- | --- |
+| Linux with Hyprland | Developed and used here, on Arch Linux. |
+| Linux with GNOME, KDE and others | Not tested. No window list. |
+| Windows 10 and 11 | Tested only in Wine, not on a real PC. No song title. |
+| macOS 13 or newer | Written from Apple's documentation, never run on a real Mac. |
+
+Python 3.10 or newer is needed everywhere. The install steps below are for Arch Linux with Hyprland. For the others, see [Other systems](#other-systems).
 
 ## Requirements
 
@@ -19,11 +30,11 @@ sudo pacman -S --needed python ydotool wtype playerctl wireplumber hyprland hypr
 1. Get the code:
 
    ```
-   git clone https://github.com/vgdaniel-17/RemoteControl ~/Code/Retele/RemoteControl
-   cd ~/Code/Retele/RemoteControl
+   git clone https://github.com/vgdaniel-17/RemoteControl.git
+   cd RemoteControl
    ```
 
-   If you use another folder, change `WorkingDirectory` in `remote.service`.
+   Any folder works. Run the commands below from inside it.
 
 2. Let ydotoold use `/dev/uinput`, the device it creates its virtual mouse and keyboard with. The Arch package installs a udev rule that gives the `input` group access to it, so your user has to be in that group:
 
@@ -51,10 +62,12 @@ sudo pacman -S --needed python ydotool wtype playerctl wireplumber hyprland hypr
 
    ```
    mkdir -p ~/.config/systemd/user
-   cp remote.service ~/.config/systemd/user/
+   sed "s|^WorkingDirectory=.*|WorkingDirectory=$PWD|" remote.service > ~/.config/systemd/user/remote.service
    systemctl --user daemon-reload
    systemctl --user enable --now remote.service
    ```
+
+   The `sed` line writes the current folder into the service. If you move the folder later, run these commands again and restart the service.
 
    See its state and messages with:
 
@@ -67,11 +80,47 @@ sudo pacman -S --needed python ydotool wtype playerctl wireplumber hyprland hypr
 
 Do not run the server with sudo.
 
+## Other systems
+
+Get the code, open a terminal in its folder and run `python3 server.py` (`py server.py` on Windows). Choose a PIN, then open the page on the phone.
+
+### Other Linux desktops
+
+Install `ydotool`, `playerctl` and WirePlumber, and set up ydotoold as in the steps above. Accents and other special letters go through `wtype`, which does not work on GNOME.
+
+### Windows
+
+- When Windows Firewall asks, allow Python on private networks.
+- The server has to run in your own session, not as a Windows service.
+- Programs started as administrator ignore the phone, unless the server also runs as administrator.
+- The window list shows only the current virtual desktop.
+
+### macOS
+
+- Turn on Accessibility for your terminal in System Settings, Privacy & Security, then start the server again. Without it, the mouse and keyboard do nothing.
+- When macOS asks, allow control of Music and Spotify. Song titles work only for these two.
+- Keep the Ctrl+arrow shortcuts on in Keyboard Shortcuts, Mission Control, to change the desktop.
+- Back and forward may not work with keyboard layouts other than US.
+
 ## Open it on the phone
 
 1. Connect the phone to the same wifi as the laptop.
 2. Find the laptop's address with `ip -brief -4 addr`, on the wifi line (usually `wlan0` or `wlp...`).
 3. Open `http://LAPTOP_IP:1234` and log in with the PIN.
+
+`http://remote.local:1234` works too, and does not change when the laptop gets a new address. The server answers for this name itself, with multicast DNS (`NAME` in `remote/name.py`). A firewall has to allow UDP port 5353 for it.
+
+### Use https
+
+Without https, everything you type travels unencrypted over the wifi. To turn it on, make a certificate (needs `openssl`) and restart the server:
+
+```
+python3 server.py https
+```
+
+Each phone has to trust the certificate once. On an iPhone, open `http://LAPTOP_IP:1234` in Safari and follow the steps on the page. Then use `https://remote.local:1234`; plain http shows only those steps.
+
+The command creates a small certificate authority, signs one certificate for `remote.local` with it, and deletes the authority's key, so it cannot sign anything else. The files are in `certs/`. They are valid for 800 days. To make new ones, delete the folder, run the command again and repeat the steps on the phone. To go back to http, delete the folder and restart the server.
 
 If the page does not load and you have a firewall, allow TCP port 1234 from your local network. Some guest networks block devices from reaching each other. The router may give the laptop a new address later; reserving one in the router's settings avoids that.
 
@@ -116,6 +165,8 @@ python3 server.py devices
 python3 server.py forget 1
 ```
 
+On Linux, these programs do the work. Windows and macOS use their own system functions instead.
+
 | Action | Tool |
 | --- | --- |
 | Mouse, scroll, keys, plain text | `ydotool`, through `ydotoold` |
@@ -132,13 +183,16 @@ python3 server.py forget 1
 - `remote/`: the rest of the server
   - `routes.py`: decides what each request does
   - `connection.py`: reads requests and sends files
+  - `https.py`: makes and loads the certificate
+  - `name.py`: answers for `remote.local`
   - `login.py`: the PIN, the limit on wrong tries and the login cookie
   - `devices.py`: the devices that stay logged in
-  - `mouse.py`, `keyboard.py`, `sound.py`, `windows.py`, `power.py`: control the laptop
+  - `mouse.py`, `sound.py`, `power.py`: the parts that are the same on every system
+  - `systems/`: one file for each system, all with the same functions
   - `tools.py`: helpers for running programs and timers
 - `web/`: the page, the login page and their icons
 - `remote.service`: the systemd user service
-- `pin.txt`, `devices.db`: created on the first run, never commit them
+- `pin.txt`, `devices.db`, `certs/`: private files made by the server, never commit them
 
 ## Change the PIN
 
@@ -154,11 +208,11 @@ Then press Ctrl+C and run `systemctl --user start remote.service`.
 
 ## Limitations
 
-- It uses plain HTTP. Someone intercepting the wifi traffic can read the PIN, the cookie and everything you type. Use it only on a network you trust, never open the port to the internet, and never type real passwords with it. Choose a PIN you do not use anywhere else.
+- Without the certificate it uses plain HTTP. Someone intercepting the wifi traffic can read the PIN, the cookie and everything you type. Use it only on a network you trust, never open the port to the internet, and never type real passwords with it. Choose a PIN you do not use anywhere else.
 - A 6-digit PIN is weaker than a long password: there are only a million of them. It relies on the limits above, which allow at most 20 wrong tries in an hour. Someone on the same wifi can also use up those tries on purpose and keep you from logging in for a while.
 - When the server restarts, a running sleep timer is cancelled.
 - Anyone holding the unlocked phone can use the remote, because it stays logged in.
 - The phone can lock the laptop but not unlock it.
 - The phone cannot wake the laptop from sleep.
-- It is made for Hyprland with a Lua config. Window and workspace control will not work on other desktops.
+- On Hyprland it needs a Lua config.
 - Non-ASCII text goes through `wtype`, which some apps may handle differently from normal typing.

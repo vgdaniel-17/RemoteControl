@@ -13,6 +13,8 @@
     <link rel="apple-touch-icon" href="/icon.png">
     <link rel="icon" href="/icon.png">
     <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/stars.css">
+    <script src="/stars.js" defer></script>
     <script src="/trail.js" defer></script>
     <script src="/script.js" defer></script>
 </head>
@@ -49,15 +51,7 @@
     </svg>
 
     <main id="app">
-        <svg id="stars" aria-hidden="true">
-            <use href="#star" x="13%" y="19%" width="13" height="13"/>
-            <use href="#star" x="64%" y="13%" width="9" height="9"/>
-            <use href="#star" x="43%" y="16%" width="14" height="14"/>
-            <use href="#star" x="77%" y="12%" width="9" height="9"/>
-            <use class="side" href="#star" x="15%" y="44%" width="9" height="9"/>
-            <use href="#star" x="66%" y="47%" width="12" height="12"/>
-            <use class="side" href="#star" x="8%" y="55%" width="9" height="9"/>
-        </svg>
+        <svg id="stars" class="stars" data-count="11" aria-hidden="true"></svg>
 
         <section id="main">
             <div class="space">
@@ -214,12 +208,7 @@
 
         <section id="offline" hidden>
             <div class="top">
-                <svg aria-hidden="true">
-                    <use href="#star" x="4%" y="50%" width="13" height="13"/>
-                    <use href="#star" x="38%" y="26%" width="14" height="14"/>
-                    <use href="#star" x="66%" y="58%" width="9" height="9"/>
-                    <use href="#star" x="88%" y="16%" width="9" height="9"/>
-                </svg>
+                <svg class="stars" data-count="6" aria-hidden="true"></svg>
                 <h1>Laptop not responding</h1>
                 <p>Check that your phone is on the same wifi and that server.py is running.</p>
             </div>

@@ -1,0 +1,58 @@
+/* same colours as in login.css */
+:root {
+    font: -apple-system-body;
+    color-scheme: dark;
+}
+
+body {
+    min-height: 100vh;
+    margin: 0;
+    background: #2B2F42;
+    color: #A3B0B4;
+    font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    line-height: 1.45;
+}
+
+main {
+    max-width: 480px;
+    margin: 0 auto;
+    padding: calc(env(safe-area-inset-top, 0px) + 32px) 28px 40px;
+}
+
+h1 {
+    margin: 0 0 12px;
+    background: linear-gradient(90deg, #74818D, #BC9876 85%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    font-size: 40px;
+    line-height: 1.1;
+}
+
+ol {
+    margin: 28px 0;
+    padding: 0 0 0 24px;
+}
+
+li {
+    margin-bottom: 24px;
+    padding-left: 6px;
+}
+
+li::marker,
+b {
+    color: #BC9876;
+    font-weight: 600;
+}
+
+.button {
+    display: block;
+    margin-bottom: 8px;
+    padding: 16px 20px;
+    border-radius: 18px;
+    background: #BC9876;
+    color: #202332;
+    font-weight: 600;
+    text-align: center;
+    text-decoration: none;
+}

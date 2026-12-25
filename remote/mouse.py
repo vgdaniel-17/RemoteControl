@@ -1,24 +1,14 @@
 import threading
 import time
 
-from remote.tools import run, start_timer
+from remote.systems import system
+from remote.tools import start_timer
 
-BUTTONS = {
-    "/click": "0xC0",
-    "/right": "0xC1",
-    "/middle": "0xC2",
-    "/back": "0xC3",
-    "/forward": "0xC4",
-}
 HOLD = 5
 
 held = False
 last_move = 0
 lock = threading.Lock()
-
-
-def click(path):
-    run("ydotool", "click", BUTTONS[path])
 
 
 def read_distance(query):
@@ -35,19 +25,16 @@ def move(query):
     last_move = time.monotonic()
     distance = read_distance(query)
     if distance:
-        dx, dy = distance
-        run("ydotool", "mousemove", "-x", str(dx), "-y", str(dy))
+        system.move(*distance)
 
 
 def scroll(query):
     distance = read_distance(query)
     if distance:
-        dx, dy = distance
-        run("ydotool", "mousemove", "-x", str(dx), "-y", str(dy), "-w")
+        system.scroll(*distance)
 
 
 def grab():
-    # holding SUPER + left click moves the window
     global held, last_move
     with lock:
         last_move = time.monotonic()
@@ -55,8 +42,7 @@ def grab():
             return
         held = True
         start_timer(HOLD, check_grab)
-        run("ydotool", "key", "125:1")
-        run("ydotool", "click", "0x40")
+        system.hold_window()
 
 
 def drop():
@@ -68,12 +54,11 @@ def release():
     global held
     if held:
         held = False
-        run("ydotool", "click", "0x80")
-        run("ydotool", "key", "125:0")
+        system.release_window()
 
 
 def check_grab():
-    # if the phone disappears, SUPER does not stay pressed
+    # if the phone disappears, the window does not stay grabbed
     with lock:
         left = last_move + HOLD - time.monotonic()
         if held and left > 0:

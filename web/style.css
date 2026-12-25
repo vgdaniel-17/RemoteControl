@@ -125,12 +125,12 @@ svg {
     pointer-events: none;
 }
 
-#stars use {
+#stars {
     display: none;
 }
 
-[data-screen="main"] #stars use,
-[data-screen="bed"] #stars .side {
+[data-screen="main"] #stars,
+[data-screen="bed"] #stars {
     display: block;
 }
 
@@ -451,11 +451,7 @@ footer {
     font-size: min(0.8rem, 18px);
 }
 
-#left {
-    flex: 1.8 1 0;
-}
-
-#right {
+.clicks button {
     flex: 1 1 0;
 }
 
@@ -608,7 +604,7 @@ footer {
 .typing .dock > :not(#keyboard),
 .typing .side,
 .typing #help,
-.typing #stars {
+.typing[data-screen] #stars {
     display: none;
 }
 

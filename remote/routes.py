@@ -1,19 +1,29 @@
 import json
+import re
 from urllib.parse import unquote
 
-from remote import keyboard, login, mouse, power, sound, windows
-from remote.connection import FILES, read_request, send_body, send_file, send_status
+from remote import https, login, mouse, name, power, sound
+from remote.connection import FILES, read_request, send_body, send_file, send_html, send_status
+from remote.systems import system
 
 # work without login
-PUBLIC = ("/style.css", "/login.css", "/login.js", "/noise.png", "/manifest.json", "/icon.png")
+PUBLIC = (
+    "/style.css", "/login.css", "/login.js", "/stars.css", "/stars.js",
+    "/noise.png", "/manifest.json", "/icon.png",
+)
 # very frequent, not printed
 QUIET = ("/state", "/move", "/scroll")
 
 
+# what plain http can get when the server has a certificate
+SETUP = ("/setup.css", "/ca.cer", "/icon.png")
+
+
 def handle(c, ip):
+    # returns False when the connection has to close
     req = read_request(c)
     if not req:
-        return
+        return False
     method, url, headers, body = req
     parts = url.split("?")
     path = parts[0]
@@ -21,7 +31,9 @@ def handle(c, ip):
     if path not in QUIET:
         print(ip, path)
 
-    if path == "/login":
+    if https.context and not https.is_secure(c):
+        send_setup(c, path)
+    elif path == "/login":
         if method == "POST":
             login.log_in(c, ip, headers, body)
         else:
@@ -35,6 +47,15 @@ def handle(c, ip):
     else:
         run_command(path, query)
         send_status(c, "204 No Content")
+    return headers.get("connection", "").lower() != "close"
+
+
+def send_setup(c, path):
+    if path in SETUP:
+        send_file(c, path)
+    else:
+        port = c.getsockname()[1]
+        send_html(c, "web/setup.html", address=f"{name.NAME}:{port}")
 
 
 def refuse(c, path):
@@ -51,8 +72,10 @@ def run_command(path, query):
             mouse.move(query)
         case "/scroll":
             mouse.scroll(query)
-        case "/click" | "/right" | "/middle" | "/back" | "/forward":
-            mouse.click(path)
+        case "/click":
+            system.click("left")
+        case "/right" | "/middle" | "/back" | "/forward":
+            system.click(path[1:])
         case "/grab":
             mouse.grab()
         case "/drop":
@@ -60,42 +83,45 @@ def run_command(path, query):
 
         # keyboard and slides
         case "/type":
-            keyboard.type_text(unquote(query))
+            system.type_text(unquote(query))
         case "/backspace":
-            keyboard.backspace(query)
+            if query.isdecimal():
+                system.press("backspace", min(int(query), 200))
         case "/enter":
-            keyboard.press(keyboard.ENTER)
+            system.press("enter")
         case "/slide-next":
-            keyboard.press(keyboard.RIGHT)
+            system.press("right")
         case "/slide-prev":
-            keyboard.press(keyboard.LEFT)
+            system.press("left")
 
         # sound
         case "/up":
-            sound.louder()
+            sound.change_volume(5)
         case "/down":
-            sound.quieter()
+            sound.change_volume(-5)
         case "/mute":
             sound.toggle_mute()
         case "/volume":
             sound.set_volume(query)
         case "/play-pause" | "/previous" | "/next":
-            sound.player(path[1:])
+            system.player(path[1:])
 
         # windows and laptop
         case "/window":
-            windows.focus_window(query)
+            if re.fullmatch("0x[0-9a-fA-F]{1,16}", query):
+                system.focus_window(query)
         case "/workspace":
-            windows.swipe_workspace(query)
+            if query in ("next", "prev"):
+                system.swipe_workspace(query)
         case "/lock":
-            power.lock_screen()
+            system.lock_screen()
         case "/sleep":
             power.set_sleep(query)
 
 
 def get_state():
-    window, all_windows = windows.get_windows()
-    volume, muted = sound.get_volume()
+    window, all_windows = system.get_windows()
+    volume, muted = system.get_volume()
     playing, title, left = sound.get_song()
     return {
         "window": window,

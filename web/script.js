@@ -9,8 +9,10 @@ let screen = "main", offline = false;
 function draw() {
     const name = offline ? "offline" : screen;
     screens.forEach(s => s.hidden = s.id !== name);
-    // each screen has only the stars that do not touch the text
-    app.dataset.screen = name;
+    if (app.dataset.screen !== name) {
+        app.dataset.screen = name;
+        placeStars();
+    }
 }
 
 function show(name) {
@@ -128,6 +130,21 @@ const other = makeLine(() => {});
 // laptop state
 let state = { window: "", windows: [], volume: 0, muted: false, playing: false, title: "", left: null, sleep: 0 };
 let polling = false, fails = 0, timer = 0, shownAt = 0;
+// after 20 seconds without a touch the page asks less often
+const idleAfter = 20000;
+let touchedAt = Date.now();
+
+function idle() {
+    return Date.now() - touchedAt > idleAfter;
+}
+
+function wake() {
+    const slept = idle();
+    touchedAt = Date.now();
+    if (slept) poll();
+}
+
+["touchstart", "pointerdown", "input"].forEach(type => document.addEventListener(type, wake, { capture: true, passive: true }));
 let endAt = null, secondsLeft = 0;
 
 async function poll() {
@@ -135,7 +152,7 @@ async function poll() {
     polling = true;
     clearTimeout(timer);
     const start = Date.now();
-    let wait = 2000;
+    let wait = idle() ? 6000 : 2000;
     try {
         const now = await call("/state", 2500);
         fails = 0;
@@ -777,6 +794,7 @@ function leave() {
 document.addEventListener("visibilitychange", () => {
     if (document.hidden) return leave();
     shownAt = Date.now();
+    touchedAt = shownAt;
     poll();
 });
 window.addEventListener("pagehide", leave);
