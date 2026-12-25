@@ -89,7 +89,7 @@ In Safari, tap Share, then Add to Home Screen. The page then opens full screen, 
 | Tap with three fingers | Middle click |
 | Two fingers up or down | Scroll |
 | Two fingers left or right | Browser back or forward |
-| Three fingers left or right | Change workspace |
+| Three fingers left or right | Change workspace on the current monitor, with a new one at the end |
 | Hold, then drag | Move the window under the cursor |
 
 ## Keyboard

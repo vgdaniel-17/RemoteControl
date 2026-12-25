@@ -331,6 +331,30 @@ def focus(target):
     subprocess.run(["hyprctl", "dispatch", f"hl.dsp.focus({{ {target} }})"])
 
 
+def swipe_workspace(way):
+    # ca gestul cu 3 degete din Hyprland: rămâne pe ecranul curent
+    now = output_json(["hyprctl", "activeworkspace", "-j"])
+    spaces = output_json(["hyprctl", "workspaces", "-j"])
+    if not now or not spaces:
+        return
+    # cele speciale nu au un id pozitiv
+    spaces = [w for w in spaces if w.get("id", 0) > 0]
+    here = [w["id"] for w in spaces if w["monitor"] == now["monitor"]]
+    after = [n for n in here if n > now["id"]]
+    before = [n for n in here if n < now["id"]]
+
+    if way == "next" and after:
+        focus(f"workspace = {min(after)}")
+    elif way == "prev" and before:
+        focus(f"workspace = {max(before)}")
+    elif way == "next" and now["windows"] > 0:
+        # la capăt se deschide unul nou
+        new = now["id"] + 1
+        while new in [w["id"] for w in spaces]:
+            new += 1
+        focus(f"workspace = {new}")
+
+
 def set_sleep(query):
     global sleep_timer, sleep_end
     if query not in ("0", "15", "30", "60"):
@@ -530,10 +554,7 @@ def handle(c, ip):
             if re.fullmatch("0x[0-9a-fA-F]{1,16}", query):
                 focus(f'window = "address:{query}"')
         case "/workspace":
-            if query == "next":
-                focus('workspace = "e+1"')
-            elif query == "prev":
-                focus('workspace = "e-1"')
+            swipe_workspace(query)
         case "/grab":
             grab()
         case "/drop":
