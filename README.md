@@ -19,7 +19,7 @@ sudo pacman -S --needed python ydotool wtype playerctl wireplumber hyprland hypr
 1. Get the code:
 
    ```
-   git clone https://github.com/vgdaniel-17/RemoteController ~/Code/Retele/Telecomanda
+   git clone https://github.com/vgdaniel-17/RemoteControl ~/Code/Retele/Telecomanda
    cd ~/Code/Retele/Telecomanda
    ```
 
