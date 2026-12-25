@@ -31,7 +31,7 @@ body {
     -webkit-tap-highlight-color: transparent;
 }
 
-/* textura mata */
+/* matte texture */
 body::after {
     content: "";
     position: fixed;
@@ -89,7 +89,7 @@ h1 {
     height: 76px;
 }
 
-/* un singur gradient, intins peste toate cele sase locuri */
+/* one gradient, stretched over all six places */
 #places b,
 #places i {
     position: absolute;
@@ -124,7 +124,7 @@ h1 {
     transition: transform 0.2s ease-out;
 }
 
-/* loc gol: stea mica, stinsa */
+/* empty place: small, dim star */
 #places span:not(.done) i {
     background: #66738A;
 }
@@ -166,7 +166,7 @@ h1 {
     color: var(--accent);
 }
 
-/* doar pentru cititorul de ecran */
+/* only for the screen reader */
 #progress {
     position: absolute;
     width: 1px;
@@ -227,7 +227,7 @@ button svg {
     stroke-linejoin: round;
 }
 
-/* telefon culcat */
+/* phone held sideways */
 @media (orientation: landscape) and (max-height: 500px) {
     :root {
         --key: min(80px, 20vh);

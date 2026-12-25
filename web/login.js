@@ -11,7 +11,7 @@ let pin = "";
 let sent = false;
 let hideTimer;
 
-// showLast: ultima cifra se vede putin, apoi devine stea
+// showLast: the last digit shows briefly, then becomes a star
 function draw(showLast) {
     clearTimeout(hideTimer);
     places.forEach((place, i) => {
@@ -62,7 +62,7 @@ function press(key) {
 keys.forEach((key) => {
     let touched = false;
 
-    // la atingere, nu la click, ca sa nu se piarda cifre
+    // on touch, not on click, so no digit is lost
     key.addEventListener("pointerdown", (event) => {
         if (event.button !== 0) {
             return;
@@ -73,7 +73,7 @@ keys.forEach((key) => {
         press(key);
     });
 
-    // Enter, Space sau cititor de ecran: click fara atingere
+    // Enter, Space or a screen reader: click without touch
     key.addEventListener("click", (event) => {
         if (event.detail === 0 || !touched) {
             press(key);
@@ -96,7 +96,7 @@ document.addEventListener("keydown", (event) => {
 
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 
-// ruleaza si dupa butonul Back
+// also runs after the Back button
 window.addEventListener("pageshow", (event) => {
     pin = "";
     sent = false;

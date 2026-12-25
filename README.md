@@ -19,8 +19,8 @@ sudo pacman -S --needed python ydotool wtype playerctl wireplumber hyprland hypr
 1. Get the code:
 
    ```
-   git clone https://github.com/vgdaniel-17/RemoteControl ~/Code/Retele/Telecomanda
-   cd ~/Code/Retele/Telecomanda
+   git clone https://github.com/vgdaniel-17/RemoteControl ~/Code/Retele/RemoteControl
+   cd ~/Code/Retele/RemoteControl
    ```
 
    If you use another folder, change `WorkingDirectory` in `remote.service`.
@@ -63,7 +63,7 @@ sudo pacman -S --needed python ydotool wtype playerctl wireplumber hyprland hypr
    journalctl --user -u remote.service -f
    ```
 
-   After changing `server.py`, run `systemctl --user restart remote.service`.
+   After changing the Python code, run `systemctl --user restart remote.service`.
 
 Do not run the server with sudo.
 
@@ -128,12 +128,17 @@ python3 server.py forget 1
 
 ## Files
 
-- `server.py`: the server
-- `web/`: the page (`index.html`, `style.css`, `script.js`), the login (`login.html`, `login.css`, `login.js`), the trail that follows your finger (`trail.js`) and the matte texture (`noise.png`)
-- `web/manifest.json`, `web/icon.png`: name and icon for the Home Screen
+- `server.py`: starts the server and accepts connections
+- `remote/`: the rest of the server
+  - `routes.py`: decides what each request does
+  - `connection.py`: reads requests and sends files
+  - `login.py`: the PIN, the limit on wrong tries and the login cookie
+  - `devices.py`: the devices that stay logged in
+  - `mouse.py`, `keyboard.py`, `sound.py`, `windows.py`, `power.py`: control the laptop
+  - `tools.py`: helpers for running programs and timers
+- `web/`: the page, the login page and their icons
 - `remote.service`: the systemd user service
-- `devices.py`: the list of logged in devices, saved in `devices.db`
-- `pin.txt`: created on the first run, never commit it
+- `pin.txt`, `devices.db`: created on the first run, never commit them
 
 ## Change the PIN
 
@@ -146,8 +151,6 @@ python3 server.py
 ```
 
 Then press Ctrl+C and run `systemctl --user start remote.service`.
-
-Older versions used a password from `password.txt`. That file is no longer read, so you can delete it.
 
 ## Limitations
 

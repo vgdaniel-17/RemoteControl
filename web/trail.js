@@ -1,16 +1,16 @@
-// urma degetelor, pe canvas
+// finger trail, on canvas
 const trail = (() => {
     const canvas = document.getElementById("trail");
     const ctx = canvas.getContext("2d");
     const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
-    const life = 240;       // ms cât rămâne un punct în urmă
-    const fade = 260;       // ms cât dispare capul după ridicare
+    const life = 240;       // ms a point stays in the trail
+    const fade = 260;       // ms the head takes to disappear after lifting
     const radius = 12;
     const maxFingers = 3;
     const maxStars = 6;
     const starLife = 620;
-    const steps = 48;       // câte trepte de grosime și culoare are urma
+    const steps = 48;       // steps of width and colour in the trail
     const maxDots = 1600;
 
     let fingers = [];
@@ -19,14 +19,14 @@ const trail = (() => {
     let stale = true;
     let running = false;
     let lastStar = 0;
-    // zona desenată la ultimul cadru, singura care se șterge
+    // area drawn in the last frame, the only one that gets cleared
     let x1 = 0, y1 = 0, x2 = 0, y2 = 0;
 
-    // punctele curbei la cadrul curent: x, y și distanța de la coadă
+    // curve points in this frame: x, y and distance from the tail
     const dots = new Float32Array(maxDots * 3);
     let count = 0;
 
-    // de la transparent, prin albastru-gri, la bej
+    // from transparent, through blue-grey, to tan
     const colors = [];
     for (let i = 0; i < steps; i++) {
         const t = (i + 1) / steps;
@@ -46,12 +46,12 @@ const trail = (() => {
         const w = Math.round(width * scale), h = Math.round(height * scale);
         if (canvas.width !== w) canvas.width = w;
         if (canvas.height !== h) canvas.height = h;
-        // poziția s-a schimbat, deci se șterge tot
+        // the position changed, so clear everything
         x1 = left;
         y1 = top;
         x2 = left + width;
         y2 = top + height;
-        // un ecran ascuns are mărimea 0, deci mai măsurăm o dată
+        // a hidden screen has size 0, so measure again
         stale = !w || !h;
     }
 
@@ -81,11 +81,11 @@ const trail = (() => {
             if (!f) {
                 if (fingers.filter(f => !f.up).length >= maxFingers) continue;
                 fingers.push({ id: t.identifier, x, y, time: now, up: 0, points: [{ x, y, time: now }] });
-                // la atingeri foarte dese rămân doar ultimele urme
+                // with very frequent touches only the last trails stay
                 if (fingers.length > maxFingers * 2) fingers.shift();
                 continue;
             }
-            // după o pauză urma pornește din nou de unde stătea degetul
+            // after a pause the trail starts again from where the finger was
             if (now - f.time > 60) f.points.push({ x: f.x, y: f.y, time: now - 16 });
             const last = f.points[f.points.length - 1];
             const far = Math.hypot(x - last.x, y - last.y);
@@ -107,7 +107,7 @@ const trail = (() => {
         if (fingers.length) start();
     }
 
-    // o stea mică, puțin într-o parte față de drum
+    // a small star, slightly to the side of the path
     function addStar(from, dx, dy, far, now) {
         if (calm.matches || stars.length >= maxStars || now - lastStar < 110) return;
         if (Math.random() > 0.5) return;
@@ -138,7 +138,7 @@ const trail = (() => {
         mark(x, y, radius + 2);
     }
 
-    // o bucată de curbă de la a la b, trasă spre c; se taie ce e mai vechi decât cut
+    // a piece of curve from a to b, pulled towards c; anything older than cut is dropped
     function addCurve(ax, ay, at, cx, cy, bx, by, bt, cut) {
         if (bt <= cut) return;
         const n = Math.min(24, Math.ceil(Math.hypot(bx - ax, by - ay) / 2)) || 1;
@@ -149,7 +149,7 @@ const trail = (() => {
         }
     }
 
-    // curba trece prin mijloacele segmentelor și se termină exact la deget
+    // the curve passes through the segment midpoints and ends exactly at the finger
     function buildCurve(f, cut) {
         count = 0;
         const p = f.points;
@@ -180,7 +180,7 @@ const trail = (() => {
                 i++;
                 ctx.lineTo(dots[i * 3], dots[i * 3 + 1]);
             } while (i < count - 1 && dots[i * 3 + 2] / total * steps < step + 1);
-            // capete rotunde doar unde culoarea e plină, altfel s-ar vedea suprapuse
+            // round ends only where the colour is solid, otherwise the overlap would show
             ctx.lineCap = (step + 1) / steps >= 0.45 ? "round" : "butt";
             ctx.lineWidth = Math.max(0.5, 2 * size * (step + 1) / steps);
             ctx.strokeStyle = colors[step];
@@ -242,7 +242,7 @@ const trail = (() => {
             mark(f.x, f.y, radius + 2);
             if (f.up) busy = true;
         }
-        // un deget care stă pe loc rămâne desenat, fără să mai cerem cadre
+        // a finger that stands still stays drawn, without asking for more frames
         if (busy) start();
     }
 
@@ -253,7 +253,7 @@ const trail = (() => {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
 
-    // poziția se citește din nou la următorul cadru
+    // the position is read again in the next frame
     function refresh() {
         stale = true;
         if (fingers.length) start();

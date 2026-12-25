@@ -9,7 +9,7 @@ let screen = "main", offline = false;
 function draw() {
     const name = offline ? "offline" : screen;
     screens.forEach(s => s.hidden = s.id !== name);
-    // fiecare ecran are doar stelele care nu ating textul
+    // each screen has only the stars that do not touch the text
     app.dataset.screen = name;
 }
 
@@ -25,8 +25,8 @@ function setText(element, value) {
     if (element.textContent !== value) element.textContent = value;
 }
 
-// comenzile merg cu POST, ca browserul să nu le repete singur dacă pică rețeaua
-// orice cerere are o limită de timp; fără login valid, serverul răspunde cu 401
+// commands use POST, so the browser does not repeat them when the network drops
+// every request has a time limit; without a valid login the server answers 401
 async function call(url, ms = 4000) {
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), ms);
@@ -44,15 +44,15 @@ async function call(url, ms = 4000) {
     }
 }
 
-// momentul ultimei comenzi terminate; o stare cerută înainte e deja veche
+// when the last command finished; a state requested before that is already old
 let changed = 0;
-// între /grab și /drop, SUPER e apăsat pe laptop
+// between /grab and /drop, SUPER is pressed on the laptop
 let held = false;
 
-// fiecare comandă primește un număr, ca să se știe care a fost dată prima
+// each command gets a number, to know which one came first
 let count = 0;
 
-// un rând de comenzi: pleacă una singură odată, în ordine
+// a queue of commands: sent one at a time, in order
 function makeLine(onFail, before) {
     const jobs = [];
     const line = { busy: false, now: null, add, has };
@@ -65,7 +65,7 @@ function makeLine(onFail, before) {
         } else if (last && last.volume && more.volume) {
             last.url = url;
         } else if (last && last.n === count && last.text && more.text && last.size + more.size <= 50) {
-            // literele care așteaptă pleacă împreună
+            // waiting letters are sent together
             last.text += more.text;
             last.size += more.size;
         } else {
@@ -74,7 +74,7 @@ function makeLine(onFail, before) {
         run();
     }
 
-    // are o comandă de felul cerut, dată înaintea comenzii n?
+    // does it hold a command of this kind, given before command n?
     function has(kind, n) {
         return [line.now, ...jobs].some(job => job && job[kind] && job.n < n);
     }
@@ -109,14 +109,14 @@ function makeLine(onFail, before) {
     return line;
 }
 
-// tastele așteaptă /drop; dacă nu ajunge, serverul lasă singur fereastra după 5 secunde
+// keys wait for /drop; if it never arrives, the server releases the window after 5 seconds
 async function waitDrop(job) {
     for (let i = 0; grabbed || (held && i < 120); i++) await sleep(50);
-    // un click dat înainte poate schimba fereastra în care se scrie
+    // an earlier click may change the window that gets the text
     while (mouse.has("press", job.n)) await sleep(10);
 }
 
-// un click nu trece înaintea literelor deja scrise
+// a click does not overtake letters already typed
 async function waitKeys(job) {
     while (job.press && keys.has("key", job.n)) await sleep(10);
 }
@@ -125,7 +125,7 @@ const mouse = makeLine(() => endTouch(), waitKeys);
 const keys = makeLine(typeFailed, waitDrop);
 const other = makeLine(() => {});
 
-// starea laptopului
+// laptop state
 let state = { window: "", windows: [], volume: 0, muted: false, playing: false, title: "", left: null, sleep: 0 };
 let polling = false, fails = 0, timer = 0, shownAt = 0;
 let endAt = null, secondsLeft = 0;
@@ -151,7 +151,7 @@ async function poll() {
         }
     } catch (error) {
         console.error(error);
-        // prima eroare poate fi doar wifi-ul care se trezește, mai încearcă o dată
+        // the first error may just be the wifi waking up, try once more
         if (document.hidden || start < shownAt) {
             wait = 0;
         } else {
@@ -166,7 +166,7 @@ async function poll() {
     }
 }
 
-// cere starea imediat ce comanda a avut efect
+// ask for the state as soon as the command took effect
 function pollSoon() {
     clearTimeout(timer);
     timer = setTimeout(poll, 400);
@@ -198,7 +198,7 @@ function drawState() {
     setText($("title"), state.title || "Nothing playing");
     setText($("sleep-text"), state.sleep ? `Sleeps in ${state.sleep} min` : "Sleep timer off");
 
-    // corectează ora de sfârșit doar dacă diferă, ca secundele să nu sară
+    // correct the end time only if it differs, so the seconds do not jump
     if (state.left === null || !state.title) {
         endAt = null;
     } else {
@@ -240,10 +240,10 @@ function time(sec) {
     return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
-// butoane simple
+// simple buttons
 all("[data-show]").forEach(b => b.addEventListener("click", () => {
     show(b.dataset.show);
-    // un cronometru oprit o ia de la zero data viitoare
+    // a stopped timer starts from zero next time
     if (b.dataset.show === "slides" && !runFrom) saved = 0;
     tick();
 }));
@@ -297,7 +297,7 @@ $("retry").addEventListener("click", () => {
     poll();
 });
 
-// volum
+// volume
 let volDrag = false, volTimer = 0;
 
 function drawVolume() {
@@ -348,7 +348,7 @@ let totalX = 0, totalY = 0, axis = "";
 let fingers = 0, distance = 0, startTime = 0;
 let holdTimer = 0, keepTimer = 0, ready = false, grabbed = false;
 
-// trimite doar pixeli întregi, restul rămâne pentru mișcarea următoare
+// send only whole pixels, the rest is kept for the next move
 function move(dx, dy) {
     sumX += dx * speed;
     sumY += dy * speed;
@@ -365,7 +365,7 @@ function scroll(dy) {
     if (steps) mouse.add("/scroll", { dx: 0, dy: steps });
 }
 
-// orice în afară de mișcare: niciodată cu SUPER apăsat
+// anything except moving: never with SUPER pressed
 function press(url) {
     if (grabbed) return;
     if (held) mouse.add("/drop");
@@ -379,7 +379,7 @@ function grab() {
     held = true;
     mouse.add("/grab");
     app.classList.add("drag");
-    // serverul lasă fereastra după 5 secunde fără mișcare
+    // the server releases the window after 5 seconds without moving
     keepTimer = setInterval(() => mouse.add("/move", { dx: 0, dy: 0, keep: true }), 2000);
 }
 
@@ -399,7 +399,7 @@ const left = $("left"), right = $("right");
 left.addEventListener("click", () => click("/click", left));
 right.addEventListener("click", () => click("/right", right));
 
-// închide gestul curent; o fereastră apucată e mereu lăsată
+// end the current gesture; a grabbed window is always released
 function endTouch() {
     clearTimeout(holdTimer);
     clearInterval(keepTimer);
@@ -422,7 +422,7 @@ pad.addEventListener("touchstart", e => {
         startTime = Date.now();
         clearTimeout(holdTimer);
         holdTimer = setTimeout(() => {
-            // textul care încă se scrie nu trebuie să prindă SUPER apăsat
+            // text still being typed must not meet a pressed SUPER
             if (distance >= 10 || keys.busy) return;
             ready = true;
             distance = 0;
@@ -432,7 +432,7 @@ pad.addEventListener("touchstart", e => {
             app.classList.add("hold");
         }, holdTime);
     }
-    // cât timp ții fereastra, alte degete nu schimbă gestul
+    // while holding the window, other fingers do not change the gesture
     if (!grabbed && touches.length > fingers) {
         fingers = touches.length;
         totalX = 0;
@@ -464,7 +464,7 @@ pad.addEventListener("touchmove", e => {
     } else if (touches.length === fingers) {
         totalX += dx;
         totalY += dy;
-        // direcția se alege o singură dată, la începutul gestului
+        // the direction is chosen once, at the start of the gesture
         if (!axis && Math.max(Math.abs(totalX), Math.abs(totalY)) > 10) {
             axis = Math.abs(totalX) > Math.abs(totalY) ? "x" : "y";
         }
@@ -480,7 +480,7 @@ pad.addEventListener("touchend", e => {
         return;
     }
 
-    // 1 deget = stânga, 2 = dreapta, 3 = mijloc
+    // 1 finger = left, 2 = right, 3 = middle
     if (distance < 10 && Date.now() - startTime < 300) {
         if (fingers === 1) click("/click", left);
         if (fingers === 2) click("/right", right);
@@ -496,10 +496,10 @@ pad.addEventListener("touchend", e => {
 pad.addEventListener("touchcancel", endTouch);
 pad.addEventListener("gesturestart", e => e.preventDefault());
 
-// scris: fiecare literă pleacă imediat spre laptop
+// typing: each letter goes to the laptop right away
 const text = $("text");
 const keyboard = $("keyboard");
-// un caracter invizibil în câmp, ca ștergerea să meargă și când nu e nimic scris
+// an invisible character in the field, so delete works even when nothing is typed
 const mark = "\u200B";
 let old = [], frozen = 0, composing = false, closedAt = 0;
 
@@ -508,7 +508,7 @@ function setField(chars) {
     if (document.activeElement === text) text.setSelectionRange(text.value.length, text.value.length);
 }
 
-// uită textul scris; în timpul unei compuneri câmpul nu se atinge, doar se îngheață
+// forget the typed text; during a composition the field is only frozen, not changed
 function fresh() {
     hideLetters();
     if (composing) {
@@ -521,7 +521,7 @@ function fresh() {
     setField(old);
 }
 
-// trimite diferența dintre ce era în câmp și ce este acum
+// send the difference between the old and the new field text
 function readField() {
     const hasMark = text.value.startsWith(mark);
     const now = Array.from(text.value.replaceAll(mark, ""));
@@ -552,7 +552,7 @@ function sendText(chars) {
     }
 }
 
-// nu se trimite din nou, altfel textul ar putea apărea de două ori
+// not sent again, otherwise the text could appear twice
 function typeFailed(jobs) {
     if (jobs.some(job => job.text || job.url !== "/window")) note("Some typing may be missing");
     fresh();
@@ -567,7 +567,7 @@ text.addEventListener("compositionend", () => {
 });
 
 text.addEventListener("keydown", e => {
-    // 229 = tasta ține de o compunere
+    // 229 = the key belongs to a composition
     if (e.isComposing || composing || e.keyCode === 229) return;
     if (e.key === "Enter") {
         e.preventDefault();
@@ -579,13 +579,13 @@ text.addEventListener("keydown", e => {
 
 keyboard.addEventListener("click", () => {
     if (document.activeElement === text) return text.blur();
-    // atingerea asta tocmai a închis tastatura
+    // this same touch has just closed the keyboard
     if (Date.now() - closedAt < 400) return;
     fresh();
     text.focus({ preventScroll: true });
 });
 
-// butoanele nu închid tastatura telefonului
+// buttons do not close the phone keyboard
 document.querySelector(".low").addEventListener("mousedown", e => e.preventDefault());
 
 function setTyping(on) {
@@ -602,12 +602,12 @@ text.addEventListener("blur", () => {
     setTyping(false);
 });
 
-// literele mari de deasupra tastaturii
+// the big letters above the keyboard
 const line = $("line");
 const parts = window.Intl && Intl.Segmenter ? new Intl.Segmenter() : null;
 let drawn = [], from = 0, letterTimer = 0;
 
-// un emoji poate avea mai multe caractere, dar e o singură literă
+// an emoji can have several characters, but it is one letter
 function split(value) {
     return parts ? Array.from(parts.segment(value), p => p.segment) : Array.from(value);
 }
@@ -634,7 +634,7 @@ function drawLetters() {
     let chars = split(old.slice(from).join(""));
     const jump = chars.length > 90;
     if (jump) {
-        // rămân doar ultimele litere
+        // only the last letters stay
         from = old.length - 50;
         chars = split(old.slice(from).join(""));
         clearLetters();
@@ -644,7 +644,7 @@ function drawLetters() {
     drawn.splice(same).reverse().forEach(d => dropLetter(d.span));
     chars.slice(same).forEach(char => addLetter(char, !jump));
 
-    // rândul plin se mută la stânga
+    // a full line moves to the left
     const last = drawn.length ? drawn[drawn.length - 1].span : null;
     const extra = last ? last.offsetLeft + last.offsetWidth - $("letters").clientWidth + 56 : 0;
     line.classList.toggle("jump", jump);
@@ -653,7 +653,7 @@ function drawLetters() {
     letterTimer = setTimeout(hideLetters, 2500);
 }
 
-// literele vechi se sting, iar următoarele încep un rând nou
+// old letters fade out and the next ones start a new line
 function hideLetters() {
     clearTimeout(letterTimer);
     from = old.length;
@@ -669,7 +669,7 @@ function clearLetters() {
     $("letters").classList.remove("full");
 }
 
-// ecranul se micșorează cât să încapă deasupra tastaturii
+// the screen shrinks to fit above the keyboard
 const view = window.visualViewport;
 
 function fit() {
@@ -685,7 +685,7 @@ if (view) {
     view.addEventListener("scroll", fit);
 }
 
-// prezentare: cronometru
+// slides: timer
 const total = 600;
 let saved = 0, runFrom = 0;
 
@@ -716,7 +716,7 @@ function tick() {
     setText($("time"), endAt === null ? "" : `${time(secondsLeft)} left`);
 }
 
-// prezentare: apăsare scurtă = slide-ul următor, lungă = mută cursorul
+// slides: short press = next slide, long press = move the cursor
 const after = $("after");
 let pointer = null, pointerOn = false, pointerTimer = 0, pointerEnd = 0;
 
@@ -757,14 +757,14 @@ after.addEventListener("pointercancel", e => {
     if (e.pointerId === pointer) stopPointer();
 });
 
-// click fără deget: tastatură sau VoiceOver
+// click without a finger: keyboard or VoiceOver
 after.addEventListener("click", () => {
     if (Date.now() - pointerEnd > 500) press("/slide-next");
 });
 
 $("before").addEventListener("click", () => press("/slide-prev"));
 
-// când pagina se ascunde, lasă fereastra și oprește cererile
+// when the page is hidden, release the window and stop the requests
 function leave() {
     clearTimeout(timer);
     stopPointer();
@@ -781,7 +781,7 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", leave);
 
-// Safari arată :active doar dacă pagina ascultă atingerile
+// Safari shows :active only if the page listens for touches
 document.addEventListener("touchstart", () => {}, { passive: true });
 
 fresh();
