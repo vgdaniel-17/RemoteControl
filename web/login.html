@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Remote</title>
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Remote">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#202332">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="/icon.png">
+    <link rel="icon" href="/icon.png">
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <main id="app">
+        <form id="login" class="top" method="post" action="/login">
+            <h1><label for="password">Password for your laptop</label></h1>
+            <input id="password" type="password" name="password" autocomplete="current-password" required autofocus>
+            <p role="alert">{message}</p>
+            <button class="main-button">Connect</button>
+        </form>
+    </main>
+</body>
+</html>

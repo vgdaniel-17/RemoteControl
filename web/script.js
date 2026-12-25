@@ -1,0 +1,683 @@
+const $ = id => document.getElementById(id);
+const all = query => Array.from(document.querySelectorAll(query));
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+
+const app = $("app");
+const screens = all("section");
+let screen = "main", offline = false;
+
+function draw() {
+    screens.forEach(s => s.hidden = s.id !== (offline ? "offline" : screen));
+}
+
+function show(name) {
+    screen = name;
+    endTouch();
+    stopPointer();
+    draw();
+}
+
+function setText(element, value) {
+    if (element.textContent !== value) element.textContent = value;
+}
+
+// orice cerere are o limită de timp; fără login valid, serverul răspunde cu 401
+async function call(url, ms = 4000) {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), ms);
+    try {
+        const res = await fetch(url, { signal: stop.signal, cache: "no-store" });
+        if (res.status === 401) location.replace("/login");
+        if (!res.ok) throw new Error(`${url}: ${res.status}`);
+        return res.status === 204 ? null : await res.json();
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// momentul ultimei comenzi terminate; o stare cerută înainte e deja veche
+let changed = 0;
+// între /grab și /drop, SUPER e apăsat pe laptop
+let held = false;
+
+// un rând de comenzi: pleacă una singură odată, în ordine
+function makeLine(onFail, before) {
+    const jobs = [];
+    const line = { busy: false, add };
+
+    function add(url, more = {}) {
+        const last = jobs[jobs.length - 1];
+        if (last && last.url === url && "dx" in more) {
+            last.dx += more.dx;
+            last.dy += more.dy;
+        } else if (last && last.volume && more.volume) {
+            last.url = url;
+        } else {
+            jobs.push({ url, ...more });
+        }
+        run();
+    }
+
+    async function run() {
+        if (line.busy) return;
+        line.busy = true;
+        while (jobs.length) {
+            const job = jobs[0];
+            if (before) await before();
+            jobs.shift();
+            const isMove = "dx" in job;
+            if (isMove && !job.dx && !job.dy && !job.keep) continue;
+            try {
+                await call(isMove ? `${job.url}?dx=${job.dx}&dy=${job.dy}` : job.url, job.ms);
+                if (job.url === "/drop") held = jobs.some(j => j.url === "/grab");
+                if (!isMove) changed = Date.now();
+            } catch (error) {
+                console.error(error);
+                onFail([job, ...jobs.splice(0)]);
+                poll();
+            }
+        }
+        line.busy = false;
+    }
+
+    return line;
+}
+
+// tastele așteaptă /drop; dacă nu ajunge, serverul lasă singur fereastra după 5 secunde
+async function waitDrop() {
+    for (let i = 0; grabbed || (held && i < 120); i++) await sleep(50);
+}
+
+const mouse = makeLine(() => endTouch());
+const keys = makeLine(giveBack, waitDrop);
+const other = makeLine(() => {});
+
+// starea laptopului
+let state = { window: "", windows: [], volume: 0, muted: false, playing: false, title: "", left: null, sleep: 0 };
+let polling = false, fails = 0, timer = 0, shownAt = 0;
+let endAt = null, secondsLeft = 0;
+
+async function poll() {
+    if (polling || document.hidden) return;
+    polling = true;
+    clearTimeout(timer);
+    const start = Date.now();
+    let wait = 2000;
+    try {
+        const now = await call("/state", 2500);
+        fails = 0;
+        setOffline(false);
+        if (held && !grabbed && !mouse.busy) mouse.add("/drop");
+        if (start >= changed && !other.busy && !keys.busy) {
+            if (volDrag) {
+                now.volume = state.volume;
+                now.muted = state.muted;
+            }
+            state = now;
+            drawState();
+        }
+    } catch (error) {
+        console.error(error);
+        // prima eroare poate fi doar wifi-ul care se trezește, mai încearcă o dată
+        if (document.hidden || start < shownAt) {
+            wait = 0;
+        } else {
+            fails++;
+            if (fails === 1) wait = 0;
+            else setOffline(true);
+        }
+    } finally {
+        polling = false;
+        clearTimeout(timer);
+        if (!document.hidden) timer = setTimeout(poll, wait);
+    }
+}
+
+// cere starea imediat ce comanda a avut efect
+function pollSoon() {
+    clearTimeout(timer);
+    timer = setTimeout(poll, 400);
+}
+
+function setOffline(value) {
+    if (offline === value) return;
+    offline = value;
+    if (value) {
+        endTouch();
+        stopPointer();
+        $("text").blur();
+    }
+    draw();
+}
+
+function drawState() {
+    setText($("window"), state.window || "Menu");
+    setText($("target"), state.window ? `Write in ${state.window}` : "Write on your laptop");
+    app.classList.toggle("playing", state.playing);
+    all(".toggle").forEach(b => b.setAttribute("aria-label", state.playing ? "Pause" : "Play"));
+    setText($("mute"), state.muted ? "Unmute" : "Mute");
+    setText($("title"), state.title || "Nothing playing");
+    setText($("sleep"), state.sleep ? `Sleeps in ${state.sleep} min` : "Sleep timer off");
+
+    // corectează ora de sfârșit doar dacă diferă, ca secundele să nu sară
+    if (state.left === null || !state.title) {
+        endAt = null;
+    } else {
+        const end = Date.now() + state.left * 1000;
+        if (endAt === null || !state.playing || Math.abs(end - endAt) > 1500) endAt = end;
+    }
+    drawVolume();
+    drawWindows();
+    tick();
+}
+
+let listed = "";
+
+function drawWindows() {
+    const now = JSON.stringify(state.windows);
+    if (now === listed) return;
+    listed = now;
+    $("windows").replaceChildren(...state.windows.map(w => {
+        const button = document.createElement("button");
+        button.textContent = w.name;
+        button.setAttribute("aria-current", w.active);
+        button.addEventListener("click", () => {
+            state.windows.forEach(one => one.active = one.id === w.id);
+            state.window = w.name;
+            keys.add(`/window?${w.id}`);
+            drawState();
+            show("main");
+            pollSoon();
+        });
+        return button;
+    }));
+}
+
+function time(sec) {
+    const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60;
+    const s = String(sec % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+// butoane simple
+all("[data-show]").forEach(b => b.addEventListener("click", () => {
+    show(b.dataset.show);
+    if (b.dataset.show === "write") $("text").focus();
+    // un cronometru oprit o ia de la zero data viitoare
+    if (b.dataset.show === "slides" && !runFrom) saved = 0;
+    tick();
+}));
+
+all("[data-send]").forEach(b => b.addEventListener("click", () => {
+    other.add(b.dataset.send);
+    pollSoon();
+}));
+
+all(".toggle").forEach(b => b.addEventListener("click", () => {
+    if (state.title) {
+        if (state.left !== null) state.left = secondsLeft;
+        state.playing = !state.playing;
+    }
+    other.add("/play-pause");
+    drawState();
+    pollSoon();
+}));
+
+$("mute").addEventListener("click", () => {
+    state.muted = !state.muted;
+    other.add("/mute");
+    drawState();
+    pollSoon();
+});
+
+$("lock").addEventListener("click", () => {
+    other.add("/lock");
+    setText($("lock"), "Locking laptop");
+    setTimeout(() => setText($("lock"), "Lock laptop"), 1500);
+});
+
+$("sleep").addEventListener("click", () => {
+    const steps = [0, 15, 30, 60, 0];
+    state.sleep = steps[steps.findIndex(n => n >= state.sleep) + 1];
+    other.add(`/sleep?${state.sleep}`);
+    drawState();
+    pollSoon();
+});
+
+$("retry").addEventListener("click", () => {
+    setText($("retry"), "Looking for laptop");
+    setTimeout(() => setText($("retry"), "Try again"), 1600);
+    poll();
+});
+
+// volum
+let volDrag = false, volTimer = 0;
+
+function drawVolume() {
+    all(".fill").forEach(f => f.style.height = `${state.volume}%`);
+    all(".vol").forEach(v => v.classList.toggle("muted", state.muted));
+    all(".vol input").forEach(i => i.value = state.volume);
+    setText($("number"), String(state.volume));
+}
+
+function setVolume(value) {
+    value = Math.max(0, Math.min(100, Math.round(value)));
+    if (value === state.volume) return;
+    state.volume = value;
+    state.muted = false;
+    other.add(`/volume?${value}`, { volume: true });
+    drawVolume();
+    setText($("mute"), "Mute");
+    $("number").hidden = false;
+    clearTimeout(volTimer);
+    volTimer = setTimeout(() => $("number").hidden = true, 900);
+}
+
+all(".vol").forEach(vol => {
+    let startY = 0, startVolume = 0;
+    vol.addEventListener("pointerdown", e => {
+        if (volDrag) return;
+        volDrag = true;
+        startY = e.clientY;
+        startVolume = state.volume;
+        vol.setPointerCapture(e.pointerId);
+    });
+    vol.addEventListener("pointermove", e => {
+        if (volDrag) setVolume(startVolume + (startY - e.clientY) / vol.clientHeight * 100);
+    });
+    ["pointerup", "pointercancel"].forEach(name => vol.addEventListener(name, () => volDrag = false));
+    vol.querySelector("input").addEventListener("input", e => setVolume(+e.target.value));
+});
+
+// touchpad
+const pad = $("pad");
+const speed = 1.5;
+const scrollStep = 20;
+const swipeMin = 60;
+const holdTime = 350;
+let x = 0, y = 0;
+let sumX = 0, sumY = 0, sumScroll = 0;
+let totalX = 0, totalY = 0, axis = "";
+let fingers = 0, distance = 0, startTime = 0;
+let holdTimer = 0, keepTimer = 0, ready = false, grabbed = false;
+
+// trimite doar pixeli întregi, restul rămâne pentru mișcarea următoare
+function move(dx, dy) {
+    sumX += dx * speed;
+    sumY += dy * speed;
+    const px = Math.trunc(sumX), py = Math.trunc(sumY);
+    sumX -= px;
+    sumY -= py;
+    if (px || py) mouse.add("/move", { dx: px, dy: py });
+}
+
+function scroll(dy) {
+    sumScroll += dy / scrollStep;
+    const steps = Math.trunc(sumScroll);
+    sumScroll -= steps;
+    if (steps) mouse.add("/scroll", { dx: 0, dy: steps });
+}
+
+// orice în afară de mișcare: niciodată cu SUPER apăsat
+function press(url) {
+    if (grabbed) return;
+    if (held) mouse.add("/drop");
+    mouse.add(url);
+    pollSoon();
+}
+
+function grab() {
+    grabbed = true;
+    held = true;
+    mouse.add("/grab");
+    app.classList.add("drag");
+    // serverul lasă fereastra după 5 secunde fără mișcare
+    keepTimer = setInterval(() => mouse.add("/move", { dx: 0, dy: 0, keep: true }), 2000);
+}
+
+function savePosition(touch) {
+    x = touch.clientX;
+    y = touch.clientY;
+}
+
+function click(url, ...buttons) {
+    if (grabbed) return;
+    press(url);
+    buttons.forEach(b => b.classList.add("hit"));
+    setTimeout(() => buttons.forEach(b => b.classList.remove("hit")), 140);
+}
+
+const left = $("left"), right = $("right");
+left.addEventListener("click", () => click("/click", left));
+right.addEventListener("click", () => click("/right", right));
+
+// închide gestul curent; o fereastră apucată e mereu lăsată
+function endTouch() {
+    clearTimeout(holdTimer);
+    clearInterval(keepTimer);
+    if (grabbed) mouse.add("/drop");
+    grabbed = false;
+    ready = false;
+    fingers = 0;
+    axis = "";
+    app.classList.remove("hold", "drag");
+    clearTrail(420);
+}
+
+pad.addEventListener("touchstart", e => {
+    e.preventDefault();
+    const touches = e.targetTouches;
+    if (fingers === 0) {
+        distance = 0;
+        sumScroll = 0;
+        startTime = Date.now();
+        clearTrail(0);
+        clearTimeout(holdTimer);
+        holdTimer = setTimeout(() => {
+            // textul care încă se scrie nu trebuie să prindă SUPER apăsat
+            if (distance >= 10 || keys.busy) return;
+            ready = true;
+            distance = 0;
+            const box = pad.getBoundingClientRect();
+            $("ring").setAttribute("cx", x - box.left);
+            $("ring").setAttribute("cy", y - box.top);
+            app.classList.add("hold");
+        }, holdTime);
+    }
+    // cât timp ții fereastra, alte degete nu schimbă gestul
+    if (!grabbed && touches.length > fingers) {
+        fingers = touches.length;
+        totalX = 0;
+        totalY = 0;
+        axis = "";
+        if (fingers > 1) {
+            clearTimeout(holdTimer);
+            ready = false;
+            app.classList.remove("hold");
+        }
+    }
+    savePosition(touches[0]);
+});
+
+pad.addEventListener("touchmove", e => {
+    e.preventDefault();
+    if (fingers === 0) return;
+    const touches = e.targetTouches;
+    const dx = touches[0].clientX - x;
+    const dy = touches[0].clientY - y;
+    savePosition(touches[0]);
+    distance += Math.abs(dx) + Math.abs(dy);
+    addTrail(touches);
+
+    if (ready && !grabbed && distance > 6) grab();
+
+    if (fingers === 1) {
+        if (!ready || grabbed) move(dx, dy);
+    } else if (touches.length === fingers) {
+        totalX += dx;
+        totalY += dy;
+        // direcția se alege o singură dată, la începutul gestului
+        if (!axis && Math.max(Math.abs(totalX), Math.abs(totalY)) > 10) {
+            axis = Math.abs(totalX) > Math.abs(totalY) ? "x" : "y";
+        }
+        if (fingers === 2 && axis === "y") scroll(dy);
+    }
+});
+
+pad.addEventListener("touchend", e => {
+    e.preventDefault();
+    if (e.targetTouches.length > 0) {
+        savePosition(e.targetTouches[0]);
+        return;
+    }
+
+    // 1 deget = stânga, 2 = dreapta, 3 = mijloc
+    if (distance < 10 && Date.now() - startTime < 300) {
+        if (fingers === 1) click("/click", left);
+        if (fingers === 2) click("/right", right);
+        if (fingers === 3) click("/middle", left, right);
+    }
+    if (axis === "x" && Math.abs(totalX) > swipeMin) {
+        if (fingers === 2) press(totalX > 0 ? "/back" : "/forward");
+        if (fingers === 3) press(totalX > 0 ? "/workspace?prev" : "/workspace?next");
+    }
+    endTouch();
+});
+
+pad.addEventListener("touchcancel", endTouch);
+pad.addEventListener("gesturestart", e => e.preventDefault());
+
+// urma degetelor
+const paths = all("#trail path");
+let lines = new Map();
+let trailTimer = 0;
+
+function tail(p) {
+    if (p.length < 3) return "";
+    const one = [], two = [];
+    p.forEach((point, i) => {
+        const next = p[Math.min(p.length - 1, i + 1)], prev = p[Math.max(0, i - 1)];
+        const dx = next[0] - prev[0], dy = next[1] - prev[1];
+        const d = Math.hypot(dx, dy) || 1;
+        const r = 0.6 + 11.4 * i / (p.length - 1);
+        one.push(`${(point[0] + dy / d * r).toFixed(1)} ${(point[1] - dx / d * r).toFixed(1)}`);
+        two.unshift(`${(point[0] - dy / d * r).toFixed(1)} ${(point[1] + dx / d * r).toFixed(1)}`);
+    });
+    return `M${one.join("L")}A12 12 0 0 1 ${two.join("L")}Z`;
+}
+
+function drawTrail(i, points) {
+    const first = points[0], last = points[points.length - 1];
+    const color = $(`t${i}`);
+    color.setAttribute("x1", first[0]);
+    color.setAttribute("y1", first[1]);
+    color.setAttribute("x2", last[0]);
+    color.setAttribute("y2", last[1]);
+    paths[i].setAttribute("d", tail(points));
+}
+
+function addTrail(touches) {
+    const box = pad.getBoundingClientRect();
+    for (const touch of touches) {
+        if (!lines.has(touch.identifier)) lines.set(touch.identifier, []);
+        const i = Array.from(lines.keys()).indexOf(touch.identifier);
+        if (i >= paths.length) continue;
+        const points = lines.get(touch.identifier);
+        const point = [touch.clientX - box.left, touch.clientY - box.top];
+        const last = points[points.length - 1];
+        if (last && Math.hypot(point[0] - last[0], point[1] - last[1]) < 2) continue;
+        points.push(point);
+        if (points.length > 28) points.shift();
+        drawTrail(i, points);
+    }
+}
+
+function clearTrail(ms) {
+    clearTimeout(trailTimer);
+    const clear = () => {
+        lines = new Map();
+        paths.forEach(p => p.setAttribute("d", ""));
+    };
+    if (ms) trailTimer = setTimeout(clear, ms);
+    else clear();
+}
+
+// urma din design, până la prima atingere
+function firstTrail() {
+    const w = pad.clientWidth / 390, h = pad.clientHeight / 630;
+    const points = [];
+    for (let i = 0; i < 40; i++) {
+        const t = i / 39, u = 1 - t;
+        points.push([
+            w * (u * u * u * 36 + 3 * u * u * t * 150 + 3 * u * t * t * 170 + t * t * t * 292),
+            h * (u * u * u * 470 + 3 * u * u * t * 590 + 3 * u * t * t * 330 + t * t * t * 236)
+        ]);
+    }
+    drawTrail(0, points);
+}
+
+// scris
+const text = $("text");
+const send = $("send");
+
+function drawSend() {
+    setText(send, text.value ? "Send" : "Enter");
+}
+
+// ce nu a ajuns la laptop se întoarce în câmp
+function giveBack(jobs) {
+    const lost = jobs.map(job => job.text || "").join("");
+    if (lost.trim()) text.value = lost + text.value;
+    drawSend();
+}
+
+function sendEnter() {
+    keys.add("/enter", { text: "\n" });
+}
+
+send.addEventListener("click", () => {
+    if (!text.value) return sendEnter();
+    const chars = Array.from(text.value);
+    text.value = "";
+    drawSend();
+    for (let i = 0; i < chars.length; i += 50) {
+        const part = chars.slice(i, i + 50).join("");
+        keys.add(`/type?${encodeURIComponent(part)}`, { text: part, ms: 10000 });
+    }
+});
+
+// butonul nu închide tastatura telefonului
+send.addEventListener("mousedown", e => e.preventDefault());
+text.addEventListener("input", drawSend);
+
+text.addEventListener("keydown", e => {
+    if (text.value || e.isComposing) return;
+    if (e.key === "Backspace") keys.add("/backspace?1");
+    if (e.key === "Enter") {
+        e.preventDefault();
+        sendEnter();
+    }
+});
+
+// ecranul se micșorează cât să încapă deasupra tastaturii
+const view = window.visualViewport;
+
+function fit() {
+    const open = document.activeElement === text && view.height < document.documentElement.clientHeight - 100;
+    app.classList.toggle("typing", open);
+    app.style.height = open ? `${view.height}px` : "";
+    app.style.top = open ? `${view.offsetTop}px` : "";
+}
+
+if (view) {
+    view.addEventListener("resize", fit);
+    view.addEventListener("scroll", fit);
+    text.addEventListener("blur", () => setTimeout(fit, 50));
+}
+
+// prezentare: cronometru
+const total = 600;
+let saved = 0, runFrom = 0;
+
+$("clock").addEventListener("click", () => {
+    if (runFrom) {
+        saved += Date.now() - runFrom;
+        runFrom = 0;
+    } else {
+        runFrom = Date.now();
+    }
+    tick();
+});
+
+function tick() {
+    const sec = Math.floor((saved + (runFrom ? Date.now() - runFrom : 0)) / 1000);
+    const clock = $("clock");
+    setText(clock, time(sec));
+    clock.classList.toggle("run", runFrom > 0);
+    clock.classList.toggle("long", sec >= 3600);
+    clock.setAttribute("aria-label", `${runFrom ? "Stop" : "Start"} stopwatch, ${time(sec)}`);
+    let rest = saved ? "Tap to continue" : "Tap to start";
+    if (runFrom) rest = sec <= total ? `${time(total - sec)} left` : `${time(sec - total)} over`;
+    setText($("rest"), rest);
+
+    if (endAt !== null) {
+        secondsLeft = state.playing ? Math.max(0, Math.round((endAt - Date.now()) / 1000)) : state.left;
+    }
+    setText($("time"), endAt === null ? "" : `${time(secondsLeft)} left`);
+}
+
+// prezentare: apăsare scurtă = slide-ul următor, lungă = mută cursorul
+const after = $("after");
+let pointer = null, pointerOn = false, pointerTimer = 0, pointerEnd = 0;
+
+function stopPointer() {
+    clearTimeout(pointerTimer);
+    pointer = null;
+    pointerOn = false;
+    setText($("hint"), "Hold for pointer");
+}
+
+after.addEventListener("pointerdown", e => {
+    if (pointer !== null) return;
+    pointer = e.pointerId;
+    after.setPointerCapture(pointer);
+    savePosition(e);
+    pointerTimer = setTimeout(() => {
+        pointerOn = true;
+        setText($("hint"), "Pointer on");
+    }, holdTime);
+});
+
+after.addEventListener("pointermove", e => {
+    if (e.pointerId !== pointer) return;
+    if (pointerOn) move(e.clientX - x, e.clientY - y);
+    savePosition(e);
+});
+
+after.addEventListener("pointerup", e => {
+    if (e.pointerId !== pointer) return;
+    const box = after.getBoundingClientRect();
+    const inside = e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
+    if (!pointerOn && inside) press("/slide-next");
+    pointerEnd = Date.now();
+    stopPointer();
+});
+
+after.addEventListener("pointercancel", e => {
+    if (e.pointerId === pointer) stopPointer();
+});
+
+// click fără deget: tastatură sau VoiceOver
+after.addEventListener("click", () => {
+    if (Date.now() - pointerEnd > 500) press("/slide-next");
+});
+
+$("before").addEventListener("click", () => press("/slide-prev"));
+
+// când pagina se ascunde, lasă fereastra și oprește cererile
+function leave() {
+    clearTimeout(timer);
+    stopPointer();
+    if (held) fetch("/drop", { keepalive: true }).catch(() => {});
+    endTouch();
+    volDrag = false;
+    sessionStorage.setItem("text", text.value);
+}
+
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return leave();
+    shownAt = Date.now();
+    poll();
+});
+window.addEventListener("pagehide", leave);
+
+// Safari arată :active doar dacă pagina ascultă atingerile
+document.addEventListener("touchstart", () => {}, { passive: true });
+
+text.value = sessionStorage.getItem("text") || "";
+drawSend();
+draw();
+firstTrail();
+tick();
+setInterval(tick, 500);
+poll();

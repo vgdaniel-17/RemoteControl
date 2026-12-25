@@ -1,7 +1,12 @@
 import getpass
 import hmac
+import ipaddress
+import json
+import math
 import os
+import re
 import secrets
+import signal
 import socket
 import subprocess
 import sys
@@ -11,11 +16,52 @@ from urllib.parse import parse_qs, unquote
 
 PASS_FILE = "password.txt"
 MAX_TRIES = 5
-WAIT = 60
+WAIT = 300
+TOKEN_AGE = 2592000
+MAX_CLIENTS = 40
 
-tokens = []
+# pagina încarcă doar fișierele ei și nu poate fi pusă în alt site
+SAFE = (
+    "Content-Security-Policy: default-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n"
+    "X-Content-Type-Options: nosniff\r\n"
+    "Referrer-Policy: no-referrer\r\n"
+)
+HOLD = 5
+MINUTE = 60
+
+FILES = {
+    "/": ("web/index.html", "text/html; charset=utf-8"),
+    "/script.js": ("web/script.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("web/style.css", "text/css; charset=utf-8"),
+    "/manifest.json": ("web/manifest.json", "application/manifest+json"),
+    "/icon.png": ("web/icon.png", "image/png"),
+}
+PUBLIC = ("/style.css", "/manifest.json", "/icon.png")
+QUIET = ("/state", "/move", "/scroll")
+
+NAMES = {
+    "kitty": "Terminal",
+    "brave-browser": "Brave",
+    "firefox": "Firefox",
+    "com.microsoft.VSCode": "VS Code",
+    "com.anthropic.Claude": "Claude",
+}
+
+# systemd pornește serverul din alt folder
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+
+tokens = {}
+slots = threading.Semaphore(MAX_CLIENTS)
 fails = {}
 lock = threading.Lock()
+
+held = False
+last_move = 0
+grab_lock = threading.Lock()
+
+sleep_timer = None
+sleep_end = 0
+sleep_lock = threading.Lock()
 
 
 def load_password():
@@ -72,14 +118,22 @@ def logged_in(headers):
     for part in headers.get("cookie", "").split(";"):
         name, _, value = part.strip().partition("=")
         if name == "token":
-            return any(same(value, t) for t in tokens)
+            now = time.time()
+            return any(same(value, t) and now < end for t, end in list(tokens.items()))
     return False
 
 
 def send_login(c, status, message=""):
-    with open("login.html", encoding="utf-8") as f:
+    with open("web/login.html", encoding="utf-8") as f:
         body = f.read().replace("{message}", message)
-    c.sendall(f"HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{body}".encode())
+    c.sendall(f"HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n{SAFE}\r\n{body}".encode())
+
+
+def notify(text):
+    try:
+        subprocess.run(["notify-send", "Telecomanda", text], timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        print(text)
 
 
 def login(c, ip, body):
@@ -97,15 +151,19 @@ def login(c, ip, body):
             if count >= MAX_TRIES:
                 count = 0
             fails[ip] = (count + 1, time.monotonic())
+            blocked = count + 1 == MAX_TRIES
 
     if ok is None:
-        send_login(c, "429 Too Many Requests", "Too many tries. Wait a minute.")
+        send_login(c, "429 Too Many Requests", "Too many tries. Wait 5 minutes.")
     elif not ok:
+        if blocked:
+            notify(f"Prea multe parole greșite de pe {ip}")
         send_login(c, "401 Unauthorized", "Wrong password.")
     else:
         token = secrets.token_urlsafe(32)
-        tokens.append(token)
-        cookie = f"token={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
+        tokens[token] = time.time() + TOKEN_AGE
+        notify(f"Login nou de pe {ip}")
+        cookie = f"token={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={TOKEN_AGE}"
         c.sendall(f"HTTP/1.1 303 See Other\r\nLocation: /\r\nSet-Cookie: {cookie}\r\n\r\n".encode())
 
 
@@ -152,7 +210,184 @@ def backspace(query):
     subprocess.run(["ydotool", "key", "-d", "10"] + ["14:1", "14:0"] * n)
 
 
+def start_timer(seconds, func):
+    timer = threading.Timer(seconds, func)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def grab():
+    global held, last_move
+    with grab_lock:
+        last_move = time.monotonic()
+        if held:
+            return
+        held = True
+        start_timer(HOLD, check_grab)
+        subprocess.run(["ydotool", "key", "125:1"])
+        subprocess.run(["ydotool", "click", "0x40"])
+
+
+def release():
+    global held
+    if held:
+        held = False
+        subprocess.run(["ydotool", "click", "0x80"])
+        subprocess.run(["ydotool", "key", "125:0"])
+
+
+def drop():
+    with grab_lock:
+        release()
+
+
+def check_grab():
+    # dacă telefonul dispare, SUPER nu rămâne apăsat
+    with grab_lock:
+        left = last_move + HOLD - time.monotonic()
+        if held and left > 0:
+            start_timer(left, check_grab)
+        else:
+            release()
+
+
+def set_volume(query):
+    if re.fullmatch("[0-9]{1,3}", query) and int(query) <= 100:
+        subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
+        subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{int(query)}%"])
+
+
+def focus(target):
+    # Hyprland primește comanda ca text Lua
+    subprocess.run(["hyprctl", "dispatch", f"hl.dsp.focus({{ {target} }})"])
+
+
+def set_sleep(query):
+    global sleep_timer, sleep_end
+    if query not in ("0", "15", "30", "60"):
+        return
+    with sleep_lock:
+        if sleep_timer:
+            sleep_timer.cancel()
+        sleep_timer = None
+        sleep_end = 0
+        if query != "0":
+            seconds = int(query) * MINUTE
+            sleep_end = time.monotonic() + seconds
+            sleep_timer = start_timer(seconds, go_sleep)
+
+
+def go_sleep():
+    global sleep_timer, sleep_end
+    with sleep_lock:
+        # timerul a fost anulat sau înlocuit chiar acum
+        if not sleep_end or time.monotonic() < sleep_end:
+            return
+        sleep_timer = None
+        sleep_end = 0
+    output(["playerctl", "pause"])
+    subprocess.run(["systemctl", "suspend"])
+
+
+def output(cmd):
+    # text gol dacă programul lipsește, dă eroare sau se blochează
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=1)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return ""
+    return res.stdout if res.returncode == 0 else ""
+
+
+def output_json(cmd):
+    try:
+        return json.loads(output(cmd))
+    except ValueError:
+        return None
+
+
+def nice_name(win):
+    cls = win.get("class", "")
+    name = NAMES.get(cls) or cls.split(".")[-1] or "Window"
+    return name[0].upper() + name[1:]
+
+
+def get_windows():
+    active = output_json(["hyprctl", "activewindow", "-j"]) or {}
+    clients = output_json(["hyprctl", "clients", "-j"]) or []
+
+    # workspace-urile speciale nu au id
+    clients = [w for w in clients if w["workspace"].get("id", 0) > 0]
+    clients.sort(key=lambda w: w["workspace"]["id"])
+
+    current = nice_name(active) if active else ""
+    names = [nice_name(w) for w in clients]
+    windows = []
+    used = {}
+    for w, name in zip(clients, names):
+        if names.count(name) > 1:
+            name = f"{name} {w['workspace']['id']}"
+            used[name] = used.get(name, 0) + 1
+            if used[name] > 1:
+                name += f" ({used[name]})"
+        is_active = w["address"] == active.get("address")
+        if is_active:
+            current = name
+        windows.append({"id": w["address"], "name": name, "active": is_active})
+    return current, windows
+
+
+def get_state():
+    window, windows = get_windows()
+
+    out = output(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
+    number = re.search(r"\d+\.\d+", out)
+    volume = round(float(number[0]) * 100) if number else 0
+
+    text = "{{status}}\n{{position}}\n{{mpris:length}}\n{{title}}"
+    info = output(["playerctl", "metadata", "--format", text]).split("\n", 3)
+    status, position, length, title = info if len(info) == 4 else ("", "", "", "")
+    left = None
+    if position.isdecimal() and length.isdecimal() and int(length) > 0:
+        left = max(0, int(length) - int(position)) // 1000000
+        # transmisiunile live au o durată uriașă
+        if left > 86400:
+            left = None
+
+    end = sleep_end
+    minutes = math.ceil((end - time.monotonic()) / MINUTE) if end else 0
+    return {
+        "window": window,
+        "windows": windows,
+        "volume": volume,
+        "muted": "[MUTED]" in out,
+        "playing": status == "Playing",
+        "title": title.strip(),
+        "left": left,
+        "sleep": max(0, minutes),
+    }
+
+
+def send_body(c, ctype, body):
+    head = f"HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\n{SAFE}"
+    if ctype == "application/json":
+        head += "Cache-Control: no-store\r\n"
+    c.sendall(head.encode() + b"\r\n" + body)
+
+
+def send_file(c, path):
+    name, ctype = FILES[path]
+    try:
+        with open(name, "rb") as f:
+            body = f.read()
+    except OSError:
+        c.sendall(b"HTTP/1.1 404 Not Found\r\n\r\n")
+        return
+    send_body(c, ctype, body)
+
+
 def handle(c, ip):
+    global last_move
     req = read_request(c)
     if not req:
         return
@@ -161,7 +396,8 @@ def handle(c, ip):
     parts = path.split("?")
     path = parts[0]
     query = parts[1] if len(parts) > 1 else ""
-    print(path)
+    if path not in QUIET:
+        print(ip, path)
 
     if path == "/login":
         if method == "POST":
@@ -170,12 +406,16 @@ def handle(c, ip):
             send_login(c, "200 OK")
         return
 
-    # fără cookie merge doar stilul paginii de login
-    if path != "/style.css" and not logged_in(headers):
+    # fără cookie merg doar fișierele publice
+    if path not in PUBLIC and not logged_in(headers):
         if path == "/":
             c.sendall(b"HTTP/1.1 303 See Other\r\nLocation: /login\r\n\r\n")
         else:
             c.sendall(b"HTTP/1.1 401 Unauthorized\r\n\r\n")
+        return
+
+    if path in FILES:
+        send_file(c, path)
         return
 
     match path:
@@ -193,6 +433,7 @@ def handle(c, ip):
         case "/next":
             subprocess.run(["playerctl", "next"])
         case "/move":
+            last_move = time.monotonic()
             move(query)
         case "/scroll":
             move(query, wheel=True)
@@ -215,32 +456,31 @@ def handle(c, ip):
         case "/lock":
             # hypridle pornește locker-ul, ca la SUPER+L
             subprocess.run(["loginctl", "lock-session"])
+        case "/volume":
+            set_volume(query)
+        case "/window":
+            if re.fullmatch("0x[0-9a-fA-F]{1,16}", query):
+                focus(f'window = "address:{query}"')
+        case "/workspace":
+            if query == "next":
+                focus('workspace = "e+1"')
+            elif query == "prev":
+                focus('workspace = "e-1"')
+        case "/grab":
+            grab()
+        case "/drop":
+            drop()
+        case "/slide-next":
+            subprocess.run(["ydotool", "key", "106:1", "106:0"])
+        case "/slide-prev":
+            subprocess.run(["ydotool", "key", "105:1", "105:0"])
+        case "/sleep":
+            set_sleep(query)
+        case "/state":
+            send_body(c, "application/json", json.dumps(get_state()).encode())
+            return
 
-    file = ""
-    ctype = ""
-
-    if path == "/":
-        file = "index.html"
-        ctype = "text/html"
-
-    if path == "/style.css":
-        file = "style.css"
-        ctype = "text/css"
-
-    if path == "/script.js":
-        file = "script.js"
-        ctype = "text/javascript"
-
-    # comenzile nu au fișier de trimis
-    if not file:
-        c.sendall(b"HTTP/1.1 204 No Content\r\n\r\n")
-        return
-
-    with open(file, encoding="utf-8") as f:
-        body = f.read()
-
-    res = f"HTTP/1.1 200 OK\r\nContent-Type: {ctype}; charset=utf-8\r\n\r\n" + body
-    c.sendall(res.encode())
+    c.sendall(b"HTTP/1.1 204 No Content\r\n\r\n")
 
 
 def client(c, ip):
@@ -251,6 +491,7 @@ def client(c, ip):
         print("cerere greșită:", e)
     finally:
         c.close()
+        slots.release()
 
 
 password = load_password()
@@ -260,10 +501,19 @@ s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("0.0.0.0", 1234))
 s.listen()
 
+# systemd oprește cu SIGTERM; îl tratăm ca pe Ctrl+C
+signal.signal(signal.SIGTERM, signal.default_int_handler)
+
 try:
     while True:
         c, adr = s.accept()
-        print(adr)
+        # doar rețeaua locală și un număr limitat de conexiuni
+        if not ipaddress.ip_address(adr[0]).is_private or not slots.acquire(blocking=False):
+            c.close()
+            continue
         threading.Thread(target=client, args=(c, adr[0]), daemon=True).start()
 except KeyboardInterrupt:
+    pass
+finally:
     s.close()
+    drop()

@@ -1,0 +1,20 @@
+[Unit]
+Description=Phone remote for the laptop
+After=graphical-session.target ydotool.service
+PartOf=graphical-session.target
+Wants=ydotool.service
+# după 5 porniri eșuate într-un minut se oprește
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+WorkingDirectory=%h/Code/Retele/Telecomanda
+ExecStart=/usr/bin/python3 -u server.py
+Restart=on-failure
+RestartSec=5
+# nu poate primi drepturi de root, fișierele noi sunt doar ale tale
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target
